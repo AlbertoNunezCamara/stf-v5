@@ -3,6 +3,7 @@
 
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Azar } from "../core/mates";
 import { DatosMapa } from "../world/datosMapa";
 import { aplicarViento } from "./vegetacion";
@@ -104,15 +105,31 @@ export async function cargarNaturaleza(datos: DatosMapa): Promise<THREE.Group> {
     }
   };
 
-  const verdeP = new THREE.MeshStandardMaterial({ color: 0x3f6a34, roughness: 0.95, flatShading: true });
-  const verdeA = new THREE.MeshStandardMaterial({ color: 0x5d8a3a, roughness: 0.95, flatShading: true });
-  const pinoSimple: Pieza = { geo: new THREE.ConeGeometry(2.3, 7.5, 6).translate(0, 4.6, 0), mat: verdeP, local: new THREE.Matrix4() };
-  const arbolSimple: Pieza = { geo: new THREE.IcosahedronGeometry(2.4, 0).scale(1, 1.1, 1).translate(0, 5, 0), mat: verdeA, local: new THREE.Matrix4() };
+  // versiones lejanas: pocas caras, con tronco y copa en varias capas para que la silueta se parezca al modelo
+  const matSimple = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+  const colorear = (g: THREE.BufferGeometry, color: number) => {
+    g = g.index ? g.toNonIndexed() : g;
+    g.deleteAttribute("uv");
+    const c = new THREE.Color(color), n = g.getAttribute("position").count, col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { const k = 0.9 + ((i / 3) % 5) * 0.04; col[i * 3] = c.r * k; col[i * 3 + 1] = c.g * k; col[i * 3 + 2] = c.b * k; }
+    g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+    return g;
+  };
+  const tronco = colorear(new THREE.CylinderGeometry(0.18, 0.3, 3, 5).translate(0, 1.5, 0), 0x5a3f2a);
+  const pinoSimple: Pieza = { mat: matSimple, local: new THREE.Matrix4(), geo: mergeGeometries([tronco,
+    colorear(new THREE.ConeGeometry(2.4, 3.2, 7).translate(0, 3.2, 0), 0x2f5a30),
+    colorear(new THREE.ConeGeometry(1.9, 2.8, 7).translate(0, 4.9, 0), 0x356636),
+    colorear(new THREE.ConeGeometry(1.2, 2.4, 7).translate(0, 6.4, 0), 0x3b6e3a)])! };
+  const arbolSimple: Pieza = { mat: matSimple, local: new THREE.Matrix4(), geo: mergeGeometries([tronco,
+    colorear(new THREE.IcosahedronGeometry(1.9, 1).translate(0, 5.2, 0), 0x4f8a34),
+    colorear(new THREE.IcosahedronGeometry(1.4, 1).translate(1.2, 4.4, 0.4), 0x5a9638),
+    colorear(new THREE.IcosahedronGeometry(1.4, 1).translate(-1.1, 4.6, -0.5), 0x47802f),
+    colorear(new THREE.IcosahedronGeometry(1.2, 1).translate(0.2, 6.4, 0.3), 0x5f9c3c)])! };
 
   const giro = () => az.rango(0, Math.PI * 2);
   const conTipo = (tipo: number) => j.arboles.filter((a) => a[2] === tipo).map(([x, z, , esc]) => ({ x, z, esc, giro: giro(), hundir: 0.1 }));
-  instanciar(pinos, conTipo(0), true, pinoSimple, 40);
-  instanciar(arboles, conTipo(1), true, arbolSimple, 40);
+  instanciar(pinos, conTipo(0), true, pinoSimple, 50);
+  instanciar(arboles, conTipo(1), true, arbolSimple, 50);
   instanciar(arbustos, j.arbustos.filter((a) => !a[2]).map(([x, z, , esc]) => ({ x, z, esc: esc * 0.85, giro: giro(), hundir: 0.05 })), false);
   instanciar(rocas, j.rocas.filter((r) => !r[2]).map(([x, z, , esc, gr]) => ({ x, z, esc: esc * 0.8, giro: gr, hundir: esc * 0.2 })), true);
   return grupo;

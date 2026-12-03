@@ -88,6 +88,7 @@ export function edificio(o: Obra, p: Plano): number {
   }
 
   // ---------------------------------------------------------------- fachadas
+  const vestido: "yeso" | "piedra" | undefined = p.muro === "yeso" ? "yeso" : p.muro === "ladrillo" || p.muro === "piedra" ? "piedra" : undefined;
   const forma = (lado: Lado, k: number, piso: number): FormaMuro => {
     for (const h of p.puertas) if (h.lado === lado && h.k === k && (h.piso ?? 0) === piso) return h.forma ?? "puerta";
     for (const h of p.huecos ?? []) if (h.lado === lado && h.k === k && (h.piso ?? 0) === piso) return h.forma ?? "ventana";
@@ -100,7 +101,7 @@ export function edificio(o: Obra, p: Plano): number {
     const op = (f: FormaMuro, signo: number) => ({
       mascara: MURO[f], cristal: (CRISTAL as Record<string, number>)[f] ?? 0,
       interior: p.interior, signo, color: p.colorMuro, colorInterior: p.colorInterior,
-      vestido: p.muro === "yeso" ? "yeso" as const : p.muro === "ladrillo" || p.muro === "piedra" ? "piedra" as const : undefined,
+      vestido,
     });
     for (let u = 0; u < p.w; u++) {
       o.muro(x0 + u * TILE, z0, "x", y, p.muro, op(forma("N", u, piso), 1));
@@ -124,11 +125,14 @@ export function edificio(o: Obra, p: Plano): number {
   }
   const pretil = p.techo === "plano" && p.pretil !== false;
   const altoPilar = p.pisos * PISO + (pretil ? PISO / 3 : 0);
-  const estP = p.esquinas ?? p.muro, colP = p.esquinas ? p.colorEsquinas : p.colorMuro;
-  for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) o.pilar(x, z, p.y, altoPilar, estP, colP);
+  // en fachadas vestidas, las esquinas son pilares de madera oscura (yeso) o de piedra, algo más gruesos que el modelo
+  const estP: Estilo = vestido === "yeso" ? "madera" : vestido === "piedra" ? "piedra" : p.esquinas ?? p.muro;
+  const colP = vestido === "yeso" ? 0x5e4028 : vestido ? 0xb8ad9c : p.esquinas ? p.colorEsquinas : p.colorMuro;
+  const anchoP = vestido ? 0.62 : undefined;
+  for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) o.pilar(x, z, p.y, altoPilar, estP, colP, anchoP);
   if (p.diafano) {
-    for (let u = 1; u < p.w; u++) { o.pilar(x0 + u * TILE, z0, p.y, PISO, estP, colP); o.pilar(x0 + u * TILE, z1, p.y, PISO, estP, colP); }
-    for (let v = 1; v < p.d; v++) { o.pilar(x0, z0 + v * TILE, p.y, PISO, estP, colP); o.pilar(x1, z0 + v * TILE, p.y, PISO, estP, colP); }
+    for (let u = 1; u < p.w; u++) { o.pilar(x0 + u * TILE, z0, p.y, PISO, estP, colP, anchoP); o.pilar(x0 + u * TILE, z1, p.y, PISO, estP, colP, anchoP); }
+    for (let v = 1; v < p.d; v++) { o.pilar(x0, z0 + v * TILE, p.y, PISO, estP, colP, anchoP); o.pilar(x1, z0 + v * TILE, p.y, PISO, estP, colP, anchoP); }
   }
 
   // ---------------------------------------------------------------- tabiques
@@ -158,7 +162,10 @@ export function edificio(o: Obra, p: Plano): number {
 
   // ---------------------------------------------------------------- tejado
   let altura = yTop;
-  if (p.techo === "dosAguas" && Math.min(p.w, p.d) === 2) {
+  if (p.techo === "dosAguas" && Math.min(p.w, p.d) === 2 && vestido && (p.tejado ?? "teja") === "teja") {
+    tejadoKit(o, p, x0, z0, x1, z1, yTop, az);
+    altura = yTop + PISO;
+  } else if (p.techo === "dosAguas" && Math.min(p.w, p.d) === 2) {
     const tej = p.tejado ?? "teja", col = p.colorTejado;
     if (p.w >= p.d) {
       for (let u = 0; u < p.w; u++) { o.tejado(p.i0 + u, p.j0, yTop, "S", tej, col); o.tejado(p.i0 + u, p.j0 + 1, yTop, "N", tej, col); }
@@ -209,6 +216,48 @@ export function edificio(o: Obra, p: Plano): number {
     if (tipo !== "vacio") o.luz((x0 + x1) / 2, p.y + piso * PISO + 3.4, (z0 + z1) / 2);
   }
   return altura;
+}
+
+/** Largos (en m) de los tejados de teja del kit, de 10 m de luz, ordenados. */
+const TEJADOS_KIT: [string, number][] = [["8x8", 10.33], ["8x10", 11.86], ["8x12", 14.14], ["8x14", 15.71]];
+
+/**
+ * Tejado a dos aguas con piezas del kit medieval: la colisión son las rampas de siempre (invisibles)
+ * y encima va el tejado de teja curva, los piñones de entramado y, a veces, una chimenea.
+ */
+function tejadoKit(o: Obra, p: Plano, x0: number, z0: number, x1: number, z1: number, yTop: number, az: Azar) {
+  const largoX = p.w >= p.d;           // la cumbrera va a lo largo del lado largo
+  if (largoX) for (let u = 0; u < p.w; u++) { o.tejado(p.i0 + u, p.j0, yTop, "S", "invisible"); o.tejado(p.i0 + u, p.j0 + 1, yTop, "N", "invisible"); }
+  else for (let v = 0; v < p.d; v++) { o.tejado(p.i0, p.j0 + v, yTop, "E", "invisible"); o.tejado(p.i0 + 1, p.j0 + v, yTop, "O", "invisible"); }
+  const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+  const largo = (largoX ? x1 - x0 : z1 - z0) + 0.9;
+  // el modelo más largo que no se pase, estirado hasta el largo exacto (o varios seguidos si no llega)
+  let [nombre, lm] = TEJADOS_KIT[0];
+  for (const t of TEJADOS_KIT) if (t[1] <= largo) [nombre, lm] = t;
+  const n = Math.max(1, Math.round(largo / lm));
+  const tramo = largo / n;
+  for (let k = 0; k < n; k++) {
+    const d = -largo / 2 + (k + 0.5) * tramo;
+    o.modelo("Roof_RoundTiles_" + nombre, largoX ? cx + d : cx, yTop, largoX ? cz : cz + d, largoX ? Math.PI / 2 : 0, 11.4 / 9.96, PISO / 5.6, tramo / lm);
+  }
+  // piñones (colisión aproximada + modelo de entramado mirando hacia fuera)
+  const sx = 10 / 8.5, sy = PISO / 5.31;
+  if (largoX) {
+    o.pinon(x0, cz, yTop, "z", 2 * TILE, p.muro, undefined, false);
+    o.pinon(x1, cz, yTop, "z", 2 * TILE, p.muro, undefined, false);
+    o.modelo("Roof_Front_Brick8", x0 - 0.12, yTop, cz, -Math.PI / 2, sx, sy, 1);
+    o.modelo("Roof_Front_Brick8", x1 + 0.12, yTop, cz, Math.PI / 2, sx, sy, 1);
+  } else {
+    o.pinon(cx, z0, yTop, "x", 2 * TILE, p.muro, undefined, false);
+    o.pinon(cx, z1, yTop, "x", 2 * TILE, p.muro, undefined, false);
+    o.modelo("Roof_Front_Brick8", cx, yTop, z0 - 0.12, Math.PI, sx, sy, 1);
+    o.modelo("Roof_Front_Brick8", cx, yTop, z1 + 0.12, 0, sx, sy, 1);
+  }
+  if (az.prob(0.6)) {
+    const px = largoX ? x0 + TILE * (0.5 + az.entero(0, p.w - 1)) : x0 + TILE * 0.5 + 1.2;
+    const pz = largoX ? z0 + TILE * 0.5 + 1.2 : z0 + TILE * (0.5 + az.entero(0, p.d - 1));
+    o.modelo(az.prob(0.5) ? "Prop_Chimney" : "Prop_Chimney2", px, yTop + 1.6, pz, 0, 0.9, 1, 0.9);
+  }
 }
 
 function celdaDeLado(p: Plano, lado: Lado, k: number): [number, number] {

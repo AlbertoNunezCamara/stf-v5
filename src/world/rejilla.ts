@@ -167,11 +167,11 @@ export class Obra {
   }
 
   /** Pilar de esquina en un vértice de la rejilla (tapa las juntas entre muros). */
-  pilar(x: number, z: number, y: number, alto: number, estilo: Estilo, color?: number) {
+  pilar(x: number, z: number, y: number, alto: number, estilo: Estilo, color?: number, ancho = GROSOR + 0.06) {
     const clave = x + ":" + z + ":" + y;
     if (this.pilares.has(clave)) return;
     this.pilares.add(clave);
-    this.caja(estilo, x, y + alto / 2, z, GROSOR + 0.06, alto, GROSOR + 0.06, 0, { color });
+    this.caja(estilo, x, y + alto / 2, z, ancho, alto, ancho, 0, { color });
   }
 
   /** Suelo de una celda, con la cara superior a la altura y. */
@@ -228,12 +228,17 @@ export class Obra {
   }
 
   /** Piñón triangular de un tejado a dos aguas. (x, z) = centro de la base, eje = dirección de la base. */
-  pinon(x: number, z: number, y: number, eje: "x" | "z", ancho: number, estilo: Estilo, color?: number) {
-    this.add({ forma: "prisma", estilo, x, y, z, sx: ancho, sy: PISO, sz: GROSOR, yaw: eje === "x" ? 0 : Math.PI / 2, color, solido: false });
+  pinon(x: number, z: number, y: number, eje: "x" | "z", ancho: number, estilo: Estilo, color?: number, visible = true) {
+    if (visible) this.add({ forma: "prisma", estilo, x, y, z, sx: ancho, sy: PISO, sz: GROSOR, yaw: eje === "x" ? 0 : Math.PI / 2, color, solido: false });
     for (let k = 0; k < 4; k++) {   // colisión aproximada en escalones
       const w = ancho * (1 - (k + 0.5) / 4);
       this.caja("invisible", x, y + PISO * (k + 0.5) / 4, z, eje === "x" ? w : GROSOR, PISO / 4, eje === "x" ? GROSOR : w);
     }
+  }
+
+  /** Pieza decorativa del kit medieval (sx, sy, sz = escala). */
+  modelo(nombre: string, x: number, y: number, z: number, yaw: number, sx = 1, sy = 1, sz = 1) {
+    return this.add({ forma: "modelo", estilo: "invisible", modelo: nombre, x, y, z, sx, sy, sz, yaw, solido: false });
   }
 
   luz(x: number, y: number, z: number) { this.luces.push([x, y, z]); }
