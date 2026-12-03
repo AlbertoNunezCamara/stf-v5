@@ -87,7 +87,7 @@ export interface DatosMapa {
   json: JsonMapa;
 }
 
-export async function cargarMapa(base = "/mapa/"): Promise<DatosMapa> {
+export async function cargarMapa(base = import.meta.env.BASE_URL + "mapa/"): Promise<DatosMapa> {
   const [alt, agua, capas, json] = await Promise.all([
     fetch(base + "terreno.bin").then((r) => r.arrayBuffer()),
     fetch(base + "agua.bin").then((r) => r.arrayBuffer()),

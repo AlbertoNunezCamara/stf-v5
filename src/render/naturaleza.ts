@@ -8,7 +8,7 @@ import { Azar } from "../core/mates";
 import { DatosMapa } from "../world/datosMapa";
 import { aplicarViento } from "./vegetacion";
 
-const RUTA = "/modelos/naturaleza/";
+const RUTA = import.meta.env.BASE_URL + "modelos/naturaleza/";
 
 interface Pieza { geo: THREE.BufferGeometry; mat: THREE.Material; local: THREE.Matrix4; }
 interface Colocacion { x: number; z: number; esc: number; giro: number; hundir: number; }

@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { Pieza } from "../world/piezas";
 
-const RUTA = "/modelos/pueblo/";
+const RUTA = import.meta.env.BASE_URL + "modelos/pueblo/";
 
 export async function crearMallasModelos(piezas: Pieza[]): Promise<THREE.Group> {
   const grupo = new THREE.Group();
