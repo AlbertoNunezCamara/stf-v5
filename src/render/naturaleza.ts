@@ -1,0 +1,119 @@
+// Vegetación con modelos glTF (Stylized Nature MegaKit de Quaternius, CC0):
+// pinos, árboles frondosos, arbustos verdes y rocas grises, instanciados por variante.
+
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { Azar } from "../core/mates";
+import { DatosMapa } from "../world/datosMapa";
+import { aplicarViento } from "./vegetacion";
+
+const RUTA = "/modelos/naturaleza/";
+
+interface Pieza { geo: THREE.BufferGeometry; mat: THREE.Material; local: THREE.Matrix4; }
+interface Colocacion { x: number; z: number; esc: number; giro: number; hundir: number; }
+
+async function cargarModelo(cargador: GLTFLoader, nombre: string, viento: number): Promise<Pieza[]> {
+  const gltf = await cargador.loadAsync(RUTA + nombre + ".gltf");
+  const piezas: Pieza[] = [];
+  gltf.scene.updateMatrixWorld(true);
+  gltf.scene.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    const lista = Array.isArray(m.material) ? m.material : [m.material];
+    const grupos = m.geometry.groups.length ? m.geometry.groups : [{ start: 0, count: Infinity, materialIndex: 0 }];
+    for (const g of grupos) {
+      let mat = lista[g.materialIndex ?? 0] as THREE.MeshStandardMaterial;
+      mat = mat.clone();
+      mat.roughness = 0.9; mat.metalness = 0;
+      if (mat.alphaTest > 0) { mat.side = THREE.DoubleSide; mat.alphaTest = 0.45; }
+      if (viento > 0) aplicarViento(mat, mat.alphaTest > 0 ? viento : viento * 0.4);
+      let geo = m.geometry;
+      if (m.geometry.groups.length > 1) {
+        geo = m.geometry.clone();
+        geo.clearGroups();
+        geo.setDrawRange(g.start, g.count);
+      }
+      piezas.push({ geo, mat, local: m.matrixWorld.clone() });
+    }
+  });
+  return piezas;
+}
+
+const TROZO = 30;
+interface Trozo { x: number; z: number; cerca: THREE.Object3D[]; lejos: THREE.Object3D[]; dist: number; }
+const TROZOS: Trozo[] = [];
+
+/** Detalle por distancia: modelo completo cerca, versión simple (o nada) lejos. */
+export function actualizarNaturaleza(x: number, z: number) {
+  for (const t of TROZOS) {
+    const d = Math.hypot(t.x - x, t.z - z) - TROZO * 0.7;
+    const cerca = d < t.dist;
+    for (const o of t.cerca) o.visible = cerca;
+    for (const o of t.lejos) o.visible = !cerca;
+  }
+}
+
+export async function cargarNaturaleza(datos: DatosMapa): Promise<THREE.Group> {
+  const t = datos.terreno, j = datos.json;
+  const grupo = new THREE.Group();
+  grupo.name = "naturaleza";
+  const cargador = new GLTFLoader();
+  const az = new Azar(311);
+
+  const pinos = await Promise.all([1, 3, 5].map((i) => cargarModelo(cargador, `Pine_${i}`, 0.0009)));
+  const arboles = await Promise.all([1, 3, 5].map((i) => cargarModelo(cargador, `CommonTree_${i}`, 0.0009)));
+  const arbustos = await Promise.all(["Bush_Common", "Bush_Common_Flowers"].map((n) => cargarModelo(cargador, n, 0.01)));
+  const rocas = await Promise.all([1, 2, 3].map((i) => cargarModelo(cargador, `Rock_Medium_${i}`, 0)));
+
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
+  const malla = (pz: Pieza, l: Colocacion[], tintes: number[], sombra: boolean) => {
+    const im = new THREE.InstancedMesh(pz.geo, pz.mat, l.length);
+    l.forEach((o, i) => {
+      e.set(0, o.giro, 0);
+      q.setFromEuler(e);
+      p.set(o.x, t.altura(o.x, o.z) - o.hundir, o.z);
+      s.setScalar(o.esc);
+      im.setMatrixAt(i, m4.compose(p, q, s).multiply(pz.local));
+      im.setColorAt(i, c.setScalar(tintes[i]));
+    });
+    im.castShadow = sombra;
+    im.receiveShadow = true;
+    im.computeBoundingSphere();
+    grupo.add(im);
+    return im;
+  };
+  /** Reparte por trozos; cerca se ve el modelo detallado y lejos la versión simple (si la hay). */
+  const instanciar = (variantes: Pieza[][], lista: Colocacion[], sombra: boolean, simple?: Pieza, distSimple = Infinity) => {
+    const porTrozo = new Map<number, Colocacion[]>();
+    for (const o of lista) {
+      const k = Math.floor(o.z / TROZO) * 1000 + Math.floor(o.x / TROZO);
+      (porTrozo.get(k) ?? porTrozo.set(k, []).get(k)!).push(o);
+    }
+    for (const [k, lt] of porTrozo) {
+      const trozo: Trozo = { x: (k % 1000 + 0.5) * TROZO, z: (Math.floor(k / 1000) + 0.5) * TROZO, cerca: [], lejos: [], dist: distSimple };
+      const tintes = lt.map(() => 1 + az.rango(-0.1, 0.1));
+      const porVariante: number[][] = variantes.map(() => []);
+      lt.forEach((_, i) => porVariante[az.entero(0, variantes.length - 1)].push(i));
+      variantes.forEach((piezas, v) => {
+        const idx = porVariante[v];
+        if (!idx.length) return;
+        for (const pz of piezas) trozo.cerca.push(malla(pz, idx.map((i) => lt[i]), idx.map((i) => tintes[i]), sombra));
+      });
+      if (simple) trozo.lejos.push(malla(simple, lt, tintes, true));
+      TROZOS.push(trozo);
+    }
+  };
+
+  const verdeP = new THREE.MeshStandardMaterial({ color: 0x3f6a34, roughness: 0.95, flatShading: true });
+  const verdeA = new THREE.MeshStandardMaterial({ color: 0x5d8a3a, roughness: 0.95, flatShading: true });
+  const pinoSimple: Pieza = { geo: new THREE.ConeGeometry(2.3, 7.5, 6).translate(0, 4.6, 0), mat: verdeP, local: new THREE.Matrix4() };
+  const arbolSimple: Pieza = { geo: new THREE.IcosahedronGeometry(2.4, 0).scale(1, 1.1, 1).translate(0, 5, 0), mat: verdeA, local: new THREE.Matrix4() };
+
+  const giro = () => az.rango(0, Math.PI * 2);
+  const conTipo = (tipo: number) => j.arboles.filter((a) => a[2] === tipo).map(([x, z, , esc]) => ({ x, z, esc, giro: giro(), hundir: 0.1 }));
+  instanciar(pinos, conTipo(0), true, pinoSimple, 40);
+  instanciar(arboles, conTipo(1), true, arbolSimple, 40);
+  instanciar(arbustos, j.arbustos.filter((a) => !a[2]).map(([x, z, , esc]) => ({ x, z, esc: esc * 0.85, giro: giro(), hundir: 0.05 })), false);
+  instanciar(rocas, j.rocas.filter((r) => !r[2]).map(([x, z, , esc, gr]) => ({ x, z, esc: esc * 0.8, giro: gr, hundir: esc * 0.2 })), true);
+  return grupo;
+}

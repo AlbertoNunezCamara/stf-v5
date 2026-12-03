@@ -1,0 +1,457 @@
+# STF V5 — Documento de diseño
+
+Simulador de esports de battle royale con construcción. Proyecto nuevo desde cero (no reutiliza STF V1–V4).
+Este documento es la referencia del proyecto: cada decisión tomada se apunta aquí y cada hito se marca al terminar.
+
+- **Estado actual:** Hito 1 terminado (mundo y movimiento). Pendiente: decidir las fases de tormenta antes del Hito 2.
+- **Última actualización:** 2026-12-03
+
+---
+
+## 1. Visión
+
+- Partidas de **16 jugadores**, en **solos** o **dúos**, en un mapa pequeño y fijo hecho a mano.
+- Tres formas de jugar:
+  - **Modo jugador:** juegas tú en tercera persona contra 15 bots.
+  - **Modo coach:** ves la partida en 3D como espectador y das órdenes a tu jugador o dúo; el tiempo se puede acelerar.
+  - **Simulación rápida:** los torneos se simulan sin gráficos y solo se muestran los resultados.
+- **Prioridad número uno:** bots realistas que jueguen como profesionales (construyen, editan, rotan, gestionan el surge) y que cometan errores según su nivel. El juego tiene que ser difícil.
+- Estilo visual medianamente realista, con piezas prediseñadas reutilizables (como un kit de modo creativo) a partir de las que se montan edificios y spots.
+- Mapa, nombres, armas y aspecto **propios**: mecánicas del género, sin copiar contenido de ningún juego concreto.
+
+---
+
+## 2. Tecnología
+
+| Parte | Elección | Motivo |
+|---|---|---|
+| Lenguaje | TypeScript | Tipado: el proyecto será grande |
+| 3D | Three.js (WebGL2) | Ligero, y se puede probar y depurar en el navegador |
+| Empaquetado | Vite (desarrollo) y Electron o Tauri (ejecutable de PC, al final) | |
+| Colisiones | Propias: rejilla de construcción + volúmenes simples | Más rápido y predecible que un motor de física general |
+| Audio | Web Audio API, con sonido posicional | |
+| Guardado | `localStorage` | Decisión del usuario |
+
+### Arquitectura
+
+```
+src/
+  sim/        Núcleo de la partida, SIN gráficos: reglas, jugadores, armas, construcción, tormenta, surge, bots
+  ai/         Cerebro de los bots (percepción, decisiones, combate, construcción)
+  render/     Dibujo 3D: lee el estado de sim/ y lo pinta (nunca lo modifica)
+  game/       Modo jugador: entrada de teclado y ratón, cámara en 3.ª persona
+  coach/      Modo coach: cámaras, órdenes, velocidad x1/x2/x4
+  hud/        Interfaz durante la partida
+  world/      Kit de piezas prediseñadas, texturas, montaje del mapa
+  data/       Armas, curaciones, rarezas, puntuaciones, stats: TODO en datos, fácil de ampliar
+  menu/       Menú del prototipo
+  audio/
+```
+
+- **Simulación con paso fijo** (60 ticks por segundo) y semilla aleatoria: la misma semilla da la misma partida.
+- El **modo espectador** y la **simulación rápida** usan el mismo núcleo `sim/` (la rápida lo ejecuta en un Worker sin dibujar). Las partidas simuladas siguen exactamente las mismas reglas que las que se ven.
+- **Rendimiento:** instanciado de piezas repetidas, LOD (menos detalle a distancia), descarte de lo que no se ve, rejilla espacial para colisiones y visión de los bots.
+
+---
+
+## 3. Formato de partida
+
+- 16 jugadores. Solos: 16 equipos de 1. Dúos: 8 equipos de 2.
+- Duración: **unos 5 minutos reales**. El reloj que se muestra va **×5** (5 min reales = 25 min "de juego"). Los jugadores se mueven a velocidad normal; la tormenta está diseñada para cerrar en 5 minutos reales.
+- **Reaparición:** solo en dúos, mediante reboot van (sección 9).
+- **Inicio:** autobús con ruta distinta cada partida y salto en paracaídas realista (caída libre, apertura y planeo).
+
+### Puntuación
+
+| Puesto | Solos | Dúos |
+|---|---|---|
+| 1 | 40 | 28 |
+| 2 | 32 | 20 |
+| 3 | 28 | 16 |
+| 4 | 24 | 12 |
+| 5 | 21 | 8 |
+| 6 | 18 | 4 |
+| 7 | 15 | 0 |
+| 8 | 12 | 0 |
+| 9 | 10 | — |
+| 10 | 8 | — |
+| 11 | 5 | — |
+| 12 | 5 | — |
+| 13–16 | 0 | — |
+| **Eliminación** | **+2** | **+2** |
+
+Las tablas se pueden cambiar desde el menú.
+
+---
+
+## 4. Tormenta
+
+- Se cierra por fases, con **daño creciente** fase a fase. Cada fase tiene: espera (tormenta parada) → cierre (tormenta moviéndose).
+- **Número de fases y tiempos:** pendiente. Se decide al terminar el Hito 1, cuando se conozcan las medidas reales del mapa. Ver la sección 15.
+
+---
+
+## 5. Surge
+
+Cada fase tiene un **límite de jugadores vivos** (L). Si hay más vivos que el límite, los que menos daño han hecho reciben daño periódico.
+
+### Estados
+
+- **Sin surge:** vivos ≤ límite que aplica.
+- **WARNING:** la tormenta está parada y los vivos superan el límite de la fase que va a cerrarse a continuación.
+- **ACTIVO:** se aplica daño a los `vivos − L` jugadores con menos daño hecho.
+
+### Reglas (con L₍k₎ el límite de la fase k)
+
+1. **Durante el cierre de la fase k:** si vivos > L₍k₎ → ACTIVO con L₍k₎.
+2. **Al terminar el cierre de la fase k** (empieza la espera de la fase k+1):
+   - Si sigue habiendo vivos > L₍k₎, el surge **se queda ACTIVO con L₍k₎** (no salta al límite siguiente).
+   - En cuanto los vivos bajan a L₍k₎ o menos (muere alguien), se pasa a **WARNING con L₍k+1₎**, si vivos > L₍k+1₎.
+3. **Al empezar el cierre de la fase k+1:** ACTIVO con L₍k+1₎ si vivos > L₍k+1₎.
+
+### Ejemplo (fase que cierra: límite 14; la siguiente: límite 12)
+
+| Momento | Vivos | Estado |
+|---|---|---|
+| Cierre de la fase con límite 14 | 15 | ACTIVO 14 → 1 jugador recibe daño |
+| Termina el cierre | 15 | Sigue **ACTIVO 14** (1 jugador recibe daño) |
+| a) Muere alguien durante la espera | 14 | **WARNING 12** (2 por encima) |
+| b) Nadie muere y empieza el siguiente cierre | 15 | **ACTIVO 12** → 3 jugadores reciben daño |
+| (desde a) Empieza el siguiente cierre | 14 | **ACTIVO 12** → 2 jugadores reciben daño |
+
+### Above / below (en el HUD, para tu jugador o equipo)
+
+- Se ordena a los vivos por daño hecho. Los primeros L están a salvo; el resto, en peligro.
+- **Above X:** estás a salvo. X = tu daño − daño del mejor jugador en peligro (tu margen).
+- **Below X:** estás en peligro. X = daño del último jugador a salvo − tu daño (lo que te falta para salvarte).
+- El daño que cuenta es el que se hace a jugadores rivales (no a construcciones).
+- **Todos los jugadores empiezan la partida con −30 de daño de surge** (es decir, «30 below»). El daño que hacen se suma a partir de ahí.
+
+### Pulsos de daño (propuesta, ajustable en `data/`)
+
+- Un pulso cada 5 s reales mientras esté ACTIVO.
+- El daño del pulso sube con la fase.
+
+---
+
+## 6. Mapa
+
+- **440 × 440 m** (isla de unos 404 × 404 m). Mapa: [`docs/mapa_v2.png`](docs/mapa_v2.png). Se genera con [`tools/generar_mapa.py`](tools/generar_mapa.py), que también produce el mapa de alturas `docs/mapa_altura.png` (16 bits, 1 px = 1 m) que servirá de base para el terreno 3D del juego.
+- **Rejilla de construcción común a todo el mapa:** celdas de 5 × 5 m y pisos de 4 m (alturas 1, 5, 9, 13… m). Todos los muros, suelos, escaleras y tejados de los edificios caen en ella, igual que lo que construyan los jugadores. Código: `src/world/rejilla.ts`.
+- **Spots:** mesetas cuadradas con el centro en un vértice de la rejilla y el suelo a una altura de nivel. Las carreteras entran perpendiculares por el centro de un lado; dentro de los spots grandes las calles son piezas (asfalto, aceras con bordillo, líneas pintadas, farolas, coches aparcados).
+- **Edificios** (`src/world/edificios.ts`): muros con las formas de edición 3×3 (ventana, puerta, escaparate, portón, arco…), escaleras de una celda con peldaños y losa inclinada que suben un piso, hueco con barandilla en la planta de arriba, tejados a dos aguas (edificios de 2 celdas de fondo) o azoteas con pretil, y muebles en cada planta.
+- Relieve: Sierra Norte, Picos de Altamira (punto más alto, ~60 m), Sierra del Oeste, Cerro del Pino y Cerro Rojo (desierto), mesetas escalonadas. Agua: Río Encina (nace en el Lago Alto), Río Claro (cruza el desierto en cañón), Arroyo del Pino y estanque del Oasis.
+- Siempre el mismo mapa, hecho a mano. Dos biomas: **zona templada** (hierba, bosque, río, colinas) y **desierto** (arena, mesetas, cañón). Isla rodeada de mar.
+- **5 spots grandes** y varios pequeños. Todos los nombres son inventados:
+
+| Spot | Tipo | Bioma |
+|---|---|---|
+| **Puerto Salitre** | Malecón, grúas, mercante amarrado, embarcaderos, naves, lonja y patio de contenedores | Templado (costa) |
+| **Villa Encina** | Plaza con fuente, anillo de calles, ayuntamiento con torre, tiendas, bar, bloques y casas con jardín | Templado |
+| **Hacienda Altamira** | Casa grande en U con patio, piscina, viñedos y muro de piedra, en lo alto de una colina | Templado |
+| **Fundición Roja** | Nave de fundición con chimeneas, silos, torre de carga, vía con vagones, oficinas y depósitos | Frontera templado/desierto |
+| **Oasis Cobre** | Casas de adobe alrededor de la plaza del estanque, palmeras, mercado y depósito de agua | Desierto |
+| Gasolinera Ruta 9 | Gasolinera | Desierto |
+| Granja Molinos | Granja, establo y silo | Templado |
+| Antena del Cerro | Estación de radio en lo alto de un cerro | Templado |
+| Motel Espejismo | Motel de carretera | Desierto |
+| Aserradero | Aserradero en el bosque | Templado |
+| Casas del Arroyo | Casas con jardín junto al río | Templado |
+| Mina Vieja | Entrada de mina y barracones | Desierto |
+
+- Todo se puede romper y da materiales, salvo lo que debe ser indestructible (terreno, suelo de calles, rocas grandes).
+- **Kit de piezas:** primero se diseña cada pieza (muro de ladrillo, ventana, puerta, escalera, tejado, valla, coche abandonado, árbol, roca, mueble…) con su textura. Después se montan las casas y los spots con esas piezas.
+- **Texturas:** mezcla de texturas generadas por código y texturas CC0 descargadas (ambientCG, Poly Haven), lo que quede mejor en cada caso. Se pide permiso antes de cada descarga.
+
+---
+
+## 7. Armas, botín y curaciones
+
+Todo está definido en datos (`src/data/`): añadir un arma o una curación nueva es añadir una entrada.
+
+### Rarezas
+Común · Poco común · Raro · Épico · Legendario.
+
+### Armas del MVP
+| Arma | Comportamiento |
+|---|---|
+| **Escopeta** | Varios perdigones por disparo; cada perdigón es un proyectil |
+| **Fusil de asalto** | Disparo automático; dispersión en el primer disparo |
+
+- Proyectiles visibles (balas que se ven salir), sin caída.
+- Daño, cadencia y cargador mejoran con la rareza.
+
+### Números de daño
+Salen desde el punto del impacto, igual que cuando juegas:
+- **Blanco:** cuerpo
+- **Amarillo:** cabeza
+- **Azul:** daño al escudo
+
+En modo coach se ven los de tu jugador.
+
+### Botín
+- Cofres, botín en el suelo, munición (ligera para el fusil, de escopeta) y materiales.
+
+### Curaciones
+| Objeto | Efecto |
+|---|---|
+| Vendas | +15 de vida, hasta 75 |
+| Botiquín | Vida al 100 |
+| Escudo pequeño | +25 de escudo, hasta 50 |
+| Escudo grande | +50 de escudo |
+
+Tiempos de uso y tamaños de pila: en datos, ajustables.
+
+### Inventario
+- 5 casillas en horizontal, con munición y cantidad en cada arma o consumible.
+- Materiales y munición aparte.
+- Al abrir el inventario: reordenar, y soltar armas, munición y materiales.
+
+---
+
+## 8. Construcción y edición
+
+- Piezas: **muro, suelo, rampa y cono/tejado**. Tres materiales (madera, piedra, metal) con distinta vida y distinta velocidad de construcción. **Máximo 500 por material.**
+- **Turbo build** activado por defecto.
+- Rejilla de construcción fija en todo el mapa.
+
+### Cómo se edita
+- **Entrar:** tecla de editar mirando a tu pieza.
+- **Marcar:** clic en las casillas, o arrastrar con el botón pulsado.
+- **Confirmar:** volver a pulsar la tecla de editar. Con la opción «editar al soltar», también al soltar el clic.
+- **Dejarla entera:** tecla de recargar.
+- **Salir cambiando:** si cambias de arma o de pieza mientras editas, se aplica lo marcado (si es una edición válida) y sales.
+- **Solo las tuyas:** solo se pueden editar piezas propias o del equipo, nunca las de los edificios del mapa.
+
+### Pared (3×3): se marcan las casillas que se quitan
+Solo valen estas 25 formas; cualquier otra combinación da «Esa edición no existe». ■ = queda pared, □ = hueco. Cada forma va de arriba abajo.
+
+| Edición | Arriba | Medio | Abajo |
+|---|---|---|---|
+| Ventana (centro) | ■■■ | ■□■ | ■■■ |
+| Ventana izquierda / derecha | ■■■ | □■■ / ■■□ | ■■■ |
+| Doble ventana | ■■■ | □■□ | ■■■ |
+| Puerta (centro) | ■■■ | ■□■ | ■□■ |
+| Puerta izquierda / derecha | ■■■ | □■■ / ■■□ | □■■ / ■■□ |
+| Puerta derecha + ventana izquierda | ■■■ | □■□ | ■■□ |
+| Puerta izquierda + ventana derecha | ■■■ | □■□ | □■■ |
+| Media pared | □□□ | ■■■ | ■■■ |
+| Media pared con puerta (centro) | □□□ | ■□■ | ■□■ |
+| Media pared con puerta izquierda / derecha | □□□ | □■■ / ■■□ | □■■ / ■■□ |
+| Pared baja | □□□ | □□□ | ■■■ |
+| Pared baja pequeña (izquierda / derecha) | □□□ | □□□ | ■■□ / □■■ |
+| Pared lateral (izquierda / derecha) | ■□□ / □□■ | ■□□ / □□■ | ■□□ / □□■ |
+| Pared lateral pequeña (izquierda / derecha) | □□□ | ■□□ / □□■ | ■□□ / □□■ |
+| Arco | ■■■ | ■□■ | □□□ |
+| Medio arco, pata izquierda / derecha | ■■■ | ■□□ / □□■ | ■□□ / □□■ |
+| Triángulo (4 giros) | ■□□ | ■■□ | ■■■ |
+
+- El arco y el medio arco salen curvos; el triángulo sale con el corte en diagonal, no a cuadros.
+- Los otros tres giros del triángulo se marcan igual, quitando las 3 casillas de otra esquina.
+
+### Suelo (2×2): se marcan las casillas que se quitan
+Vale cualquier combinación menos quitar las 4.
+- Quitar 1: queda ¾ de suelo, con esa esquina redondeada.
+- Quitar 2 de un lado: medio suelo.
+- Quitar 2 en diagonal: queda un puente (las otras dos en diagonal).
+- Quitar 3: queda un cuarto de suelo.
+
+### Rampa (2×2): se arrastra por las casillas en el sentido en que debe subir
+- **2 casillas seguidas:** media rampa (solo esas dos casillas; las otras quedan vacías).
+- **3 casillas en recorrido:** rampa en L; la casilla de la esquina es un rellano plano.
+- **Las 4 en recorrido seguido:** rampa en U, con dos rellanos en las esquinas.
+- **Las 4 de otra forma** (en dos trazos o saltando en diagonal): rampa entera girada hacia donde se arrastró. Así se cambia el sentido sin recolocarla.
+- **Una sola casilla, o un arrastre sin sentido claro:** no vale, y avisa de que hay que arrastrar en el sentido en que debe subir.
+
+### Cono / tejado (2×2): se marcan las esquinas que suben
+Sin editar es una pirámide de 2 m. Cada esquina marcada sube hasta 4 m (un piso).
+- 1 esquina: cuarto de pirámide, con una arista que baja desde esa esquina.
+- 2 esquinas de un lado: plano inclinado igual que una rampa (misma altura e inclinación).
+- 2 esquinas en diagonal: dos esquinas altas con un valle entre ellas (media pirámide invertida).
+- 3 esquinas: cuarto de pirámide invertida, con un valle hacia la esquina baja.
+- Las 4: no vale («No puedes levantar todas las esquinas»).
+
+---
+
+## 9. Dúos: reboot
+
+- Al morir, el jugador suelta su **tarjeta**.
+- El compañero la recoge y la usa en una **reboot van**, que queda ocupada unos segundos.
+- El jugador reaparece con **100 de madera, 2 escudos pequeños y un fusil de asalto común**.
+- Las reboot vans **no se desactivan** en ninguna fase.
+
+---
+
+## 10. Jugadores y bots
+
+### Stats (0–100, fáciles de añadir o cambiar en `data/`)
+- **Aim** (puntería)
+- **Build** (construcción)
+- **Edit** (edición)
+- **Toma de decisiones**
+- **Rotación / posicionamiento**
+- **Consistencia** (cuántos errores comete)
+
+### Personalidad: según la agresividad
+La agresividad no es una stat: define la personalidad.
+
+| Personalidad | Agresividad |
+|---|---|
+| W-key | Muy alta: busca peleas siempre |
+| Fragger | Alta: pelea mucho en mitad de partida |
+| Equilibrado | Media |
+| Rotador | Baja: prioriza la posición |
+| Pasivo / jugador de surge | Muy baja: evita peleas, hace el daño justo para el surge |
+
+### Valores que cambian con el tiempo
+- **Conocimiento de spot:** cuánto domina cada jugador cada spot. Sube cuanto más cae allí y afecta al loteo, la ruta y las peleas en ese spot.
+- **Compenetración del dúo:** propia de cada pareja. Sube cuanto más juegan juntos y afecta a la coordinación.
+
+### Cerebro (objetivo: nivel pro)
+- **Percepción:** solo saben lo que ven u oyen (pasos, disparos, construcciones). No hacen trampas.
+- **Decisiones:** caída, loteo, rotación según la tormenta y el surge, cuándo pelear y cuándo evitarlo, terceros (third party), curarse.
+- **Combate:** apuntado con error humano según Aim y Consistencia, gestión de cobertura y recarga.
+- **Construcción:** defensa al recibir daño, rampas para ganar altura, cajas, piece control, ediciones para disparar (peek).
+- **Dúos:** se cubren, rotan juntos, comparten objetivo, hacen reboot. La calidad depende de la compenetración.
+- **Errores:** según el nivel: fallar ediciones, malas rotaciones, quedarse sin materiales, sobreextenderse.
+
+---
+
+## 11. Modo coach
+
+- **Cámaras:** libre, seguir a un jugador, vista aérea con minimapa, cámara automática que salta a la acción.
+- **Velocidades:** x1, x2, x4.
+- **Órdenes:**
+  - Zona de aterrizaje
+  - Agresivo / pasivo
+  - Rotar pronto / tarde
+  - Ir por kills / jugar a posición
+  - Reagruparse con el compañero
+  - Priorizar evitar el surge
+
+  Curarse y lotear lo hace el jugador solo. Habrá más órdenes en el futuro.
+- El jugador **puede no obedecer**, según su personalidad y disciplina.
+- Más adelante: los jugadores contratan al usuario como coach (sin sistema de fichajes).
+
+---
+
+## 12. Modo jugador
+
+- Tercera persona por encima del hombro.
+- **Controles configurables en el juego**, incluidos la rueda del ratón (arriba, clic central, abajo) y los botones laterales.
+
+---
+
+## 13. HUD de la partida
+
+| Posición | Elemento | Contenido |
+|---|---|---|
+| Arriba izquierda | Info equipo | Vida y escudo, nombre y kills del compañero |
+| Arriba centro | Avisos | Cambio de fase de tormenta; surge WARNING / ACTIVO |
+| Arriba derecha | Minimapa | |
+| Bajo el minimapa | Info de partida | Jugadores vivos, kills, tiempo de tormenta |
+| Debajo | SURGE | Si está en WARNING o ACTIVO: above X o below X |
+| Abajo derecha | Inventario | 5 casillas en horizontal con munición y cantidades; materiales |
+| Abajo centro | Aviso de eliminación | |
+| Abajo centro | PTS | Puntos del equipo en el torneo: acumulados, y se suman en directo durante la partida |
+| Abajo izquierda | Vida y escudo | |
+
+Sin repeticiones por ahora.
+
+---
+
+## 14. Sonido y datos
+
+- **Muchos sonidos:** disparos (distintos por arma y con distancia), impactos, pasos por superficie, construir, editar, romper, materiales, cofres, curaciones, tormenta, autobús, paracaídas, avisos de surge y eliminaciones.
+- **Estadísticas por partida y acumuladas por jugador:** kills, daño, puesto, puntos, daño de surge recibido, materiales usados… Se guardan en `localStorage`.
+
+---
+
+## 15. Pendientes por decidir
+
+- [ ] **Fases de tormenta** (cantidad, tiempos, tamaños, daño) y **límites de surge** por fase: se decide al terminar el Hito 1, con el ancho y el largo reales del mapa.
+- [ ] Daño y frecuencia de los pulsos de surge (propuesta en la sección 5).
+- [ ] Vida de cada material y de cada pieza; velocidad de construcción.
+- [ ] Números de daño y cadencia por rareza de cada arma.
+
+---
+
+## 16. Hitos
+
+Cada hito es jugable y se prueba antes de pasar al siguiente.
+
+### Hito 1: Mundo y movimiento
+- [x] Proyecto base (Vite + TypeScript + Three.js) y bucle de simulación con paso fijo
+- [x] Kit de piezas prediseñadas con texturas
+- [x] Terreno con relieve, dos biomas, río, mar
+- [x] Los 5 spots grandes y los pequeños montados con el kit
+- [x] Movimiento en 3.ª persona (andar, correr, saltar, agacharse) y colisiones
+- [x] Cámara de jugador y cámara libre
+- [ ] → Preguntar fases de tormenta con medidas reales del mapa (440 × 440 m; isla de unos 404 × 404 m)
+
+**Cómo arrancarlo:** `npm install` (solo la primera vez) y `npm run dev`; abrir http://localhost:5173.
+Si se cambia el mapa: `npm run mapa` regenera `public/mapa/` y `docs/mapa_v2.png`.
+
+**Valores del Hito 1** (en `src/data/fisica.ts`): correr 5,4 m/s · sprint 6,9 m/s · agachado 2,7 m/s · salto ≈ 1,25 m ·
+escalón máximo 0,55 m · pendiente máxima ≈ 49° · altura de piso 4 m · escaleras de 5,2 m de largo.
+
+### Hito 2: Ciclo de partida
+- [ ] Autobús con ruta aleatoria, salto y paracaídas
+- [ ] Cofres, botín en el suelo, munición, materiales
+- [ ] Escopeta y fusil (5 rarezas), proyectiles visibles, números de daño
+- [ ] Curaciones, vida y escudo, inventario
+- [ ] Tormenta por fases
+- [ ] Destrucción del entorno y recogida de materiales
+- [ ] Sonidos básicos
+
+### Hito 3: Construcción y edición
+- [ ] Muro, suelo, rampa y cono en rejilla, 3 materiales, turbo build
+- [ ] Edición completa según la sección 8, con su validación
+- [ ] Vida de las piezas, destrucción, piezas sin apoyo que se caen
+
+### Hito 4: Bots básicos
+- [ ] Percepción (vista y oído)
+- [ ] Caída, loteo, rotación con la tormenta
+- [ ] Combate con apuntado humano según stats
+- [ ] Construcción defensiva y rampas
+
+### Hito 5: Bots avanzados
+- [ ] Peleas de construcción, piece control, ediciones para disparar
+- [ ] Personalidades y errores según nivel
+- [ ] Gestión del surge
+- [ ] Dúos coordinados, reboot, compenetración, conocimiento de spot
+
+### Hito 6: Modo coach y HUD
+- [ ] Cámaras de espectador, velocidades x1, x2, x4
+- [ ] Órdenes y obediencia
+- [ ] HUD completo (sección 13) y sistema de surge (sección 5)
+- [ ] Puntuación en directo, reboot van, estadísticas
+- [ ] Simulación rápida sin gráficos
+
+### Hito 7: Menú del prototipo
+- [ ] Elegir modo (coach o jugador) y formato (solos o dúos)
+- [ ] 16 jugadores predeterminados, editables (nombre y stats)
+- [ ] Editar la tabla de puntuación
+- [ ] Controles configurables
+- [ ] Guardado en `localStorage`
+
+---
+
+## 17. Registro de decisiones
+
+| Fecha | Decisión |
+|---|---|
+| 2026-12-03 | Proyecto nuevo desde cero en STF - V5; tecnología TypeScript + Three.js |
+| 2026-12-03 | Desarrollo por hitos jugables |
+| 2026-12-03 | Formato, puntuación, surge, reboot, edición, HUD y stats definidos (este documento) |
+| 2026-12-03 | Fases de tormenta: se deciden al terminar el Hito 1 |
+| 2026-12-03 | Surge: todos empiezan con −30 de daño |
+| 2026-12-03 | Mapa: más realista (costa irregular, más ríos y montañas) |
+| 2026-12-03 | Mapa aprobado (imagen del usuario). Picos de Altamira con macizo propio al NE (73 m); mar obligatorio en todo el borde |
+| 2026-12-03 | Simulación a 60 ticks/s; un piso de edificio = 4 m (igual que la construcción) |
+| 2026-12-03 | Texturas generadas por código de momento; las CC0 descargadas, más adelante y con permiso |
+| 2026-12-03 | Mapa reducido a 440 × 440 m. Rejilla global de 5 × 5 × 4 m que respetan todos los muros, suelos y escaleras; spots en mesetas cuadradas alineadas con ella |
+| 2026-12-03 | Pueblos con calles, aceras, plazas, parcelas y props, tomando como referencia la imagen del mapa que pasó el usuario; escaleras con peldaños reales |
+| 2026-12-03 | Ríos con muy poca pendiente (≈1,5 %, del nacimiento al mar), valle tallado y orilla garantizada a ambos lados; puentes donde los cruza una carretera. Las mesetas de los spots cubren siempre su cuadrado completo (salvo el agua del puerto) |
+| 2026-12-03 | Aspecto visual (Three.js): posprocesado (oclusión ambiental a media resolución, bloom suave, corrección de color), sol más cálido, terreno con variación de tono, agua turquesa con cáusticas. Sin matas de hierba (lo pidió el usuario). Pinos, árboles, arbustos verdes y rocas grises con modelos glTF del *Stylized Nature MegaKit* (Quaternius, CC0) en `public/modelos/naturaleza/`, con detalle por distancia (modelo completo a menos de ~40 m). Packs originales en `assets_fuente/`; el *Medieval Village MegaKit* queda para los edificios |
+| 2026-12-04 | Fachadas de yeso, ladrillo y piedra vestidas con piezas del *Medieval Village MegaKit* (Quaternius, CC0) en `public/modelos/pueblo/`: la colisión sigue siendo la de la rejilla (muro invisible) y encima va el modelo escalado a 5 × 4 m (pieza central con hueco de 3,33 m y relleno a los lados). En esas fachadas los huecos se simplifican a ventana o puerta, que son las formas del kit. Nueva forma de pieza `modelo` (solo decorado). Visor de modelos para desarrollo en `/visor.html` |

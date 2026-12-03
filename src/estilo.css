@@ -1,0 +1,15 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1720; font-family: "Segoe UI", system-ui, sans-serif; }
+#lienzo { display: block; width: 100%; height: 100%; }
+#carga { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+  background: radial-gradient(ellipse at center, #1c3448 0%, #0d1720 70%); color: #fff; z-index: 10; transition: opacity .4s; }
+#carga .titulo { font-size: 64px; font-weight: 800; letter-spacing: 4px; }
+#carga .barra { width: 360px; height: 6px; background: #ffffff22; border-radius: 3px; overflow: hidden; }
+#carga-barra { width: 0%; height: 100%; background: #4fb3ff; transition: width .2s; }
+#hud { position: fixed; inset: 0; pointer-events: none; color: #fff; z-index: 5; }
+.depuracion { position: absolute; top: 12px; left: 12px; font: 13px/1.5 Consolas, monospace; background: #0008; padding: 8px 12px; border-radius: 6px; white-space: pre; }
+.ayuda { position: absolute; bottom: 12px; left: 12px; font-size: 13px; background: #0008; padding: 8px 12px; border-radius: 6px; line-height: 1.6; }
+.ayuda b { color: #ffd34f; }
+.mira { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px #0009; }
+.aviso-clic { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); font-size: 18px; background: #000a; padding: 10px 18px; border-radius: 8px; }
+.zona { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); font-size: 22px; font-weight: 700; text-shadow: 0 2px 6px #000; opacity: 0; transition: opacity .6s; }
