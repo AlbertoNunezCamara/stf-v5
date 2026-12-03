@@ -11,7 +11,7 @@ import { aplicarViento } from "./vegetacion";
 const RUTA = import.meta.env.BASE_URL + "modelos/naturaleza/";
 
 interface Pieza { geo: THREE.BufferGeometry; mat: THREE.Material; local: THREE.Matrix4; }
-interface Colocacion { x: number; z: number; esc: number; giro: number; hundir: number; }
+interface Colocacion { x: number; z: number; esc: number; giro: number; hundir: number; y?: number; }
 
 async function cargarModelo(cargador: GLTFLoader, nombre: string, viento: number): Promise<Pieza[]> {
   const gltf = await cargador.loadAsync(RUTA + nombre + ".gltf");
@@ -72,7 +72,7 @@ export async function cargarNaturaleza(datos: DatosMapa): Promise<THREE.Group> {
     l.forEach((o, i) => {
       e.set(0, o.giro, 0);
       q.setFromEuler(e);
-      p.set(o.x, t.altura(o.x, o.z) - o.hundir, o.z);
+      p.set(o.x, (o.y ?? t.altura(o.x, o.z)) - o.hundir, o.z);
       s.setScalar(o.esc);
       im.setMatrixAt(i, m4.compose(p, q, s).multiply(pz.local));
       im.setColorAt(i, c.setScalar(tintes[i]));
@@ -143,7 +143,13 @@ export async function cargarNaturaleza(datos: DatosMapa): Promise<THREE.Group> {
     return { ...pz, mat: m };
   }));
   const penas = j.penas ?? [];
-  const pena = (r: number[]) => ({ x: r[0], z: r[1], esc: r[3], giro: r[4], hundir: r[3] * 0.45 });
+  // en ladera, la roca se apoya en el punto más bajo de su huella (así no queda volando por el lado de abajo)
+  const pena = (r: number[]) => {
+    let y = t.altura(r[0], r[1]);
+    const rad = r[3] * 1.3;
+    for (let a = 0; a < 8; a++) y = Math.min(y, t.altura(r[0] + Math.cos(a * Math.PI / 4) * rad, r[1] + Math.sin(a * Math.PI / 4) * rad));
+    return { x: r[0], z: r[1], esc: r[3], giro: r[4], hundir: r[3] * 0.3, y };
+  };
   instanciar(rocas, penas.filter((r) => !r[2]).map(pena), true, undefined, 400);
   instanciar(rocasDesierto, penas.filter((r) => r[2]).map(pena), true, undefined, 400);
   return grupo;

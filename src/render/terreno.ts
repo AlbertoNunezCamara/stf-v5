@@ -83,7 +83,9 @@ const FRAG_AGUA = /* glsl */ `
   void main() {
     vec2 p = vMundo.xz;
     vec2 uvA = p / uTam;
-    float suelo = (uvA.x < 0.0 || uvA.y < 0.0 || uvA.x > 1.0 || uvA.y > 1.0) ? -40.0 : texture2D(uAlturas, uvA).r;
+    // fuera del mapa se sigue el fondo del borde y se va haciendo más hondo poco a poco (sin cortes rectos)
+    vec2 fuera = max(max(-uvA, uvA - 1.0), 0.0) * uTam;
+    float suelo = texture2D(uAlturas, clamp(uvA, 0.0, 1.0)).r - length(fuera) * 0.5;
     float prof = vMundo.y - suelo;
 
     // normal animada: suma de ondas

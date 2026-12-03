@@ -255,6 +255,16 @@ for k, (nombre, x, y, mitad, tipo) in enumerate(GRANDES + PEQUENOS):
         agua &= ~cuadrado | (F > 0)
         F = np.where(cuadrado, np.maximum(F, 0.02), F)
     h = np.where(agua, h, h * (1 - m) + (nivel - 0.04) * m)
+    if tipo != "puerto":
+        # talud natural alrededor de la meseta donde el terreno cae (costa): nada de pilares cuadrados
+        a_ = mitad + 3   # distancia al cuadrado con esquinas redondeadas, más ruido para una costa irregular
+        dr = np.hypot(np.maximum(np.abs(XM - cx) - a_, 0), np.maximum(np.abs(YM - cz) - a_, 0)) + 14 * (fbm(14, 3, 90 + k) - 0.5)
+        talud = nivel - 0.04 - np.maximum(dr, 0) * 0.75
+        sube = (dc >= mitad + 3) & (talud > h) & (talud > -2)
+        h = np.where(sube, talud, h)
+        tierra_nueva = sube & (talud > 0.15)
+        agua &= ~tierra_nueva
+        F = np.where(tierra_nueva, np.maximum(F, 0.02), F)
     cerca_spot = np.maximum(cerca_spot, suave(mitad + 14, mitad, dc))
     mojado = int(((dc < mitad) & agua & (F > 0)).sum())
     if mojado and tipo != "oasis":
