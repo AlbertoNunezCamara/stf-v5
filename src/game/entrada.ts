@@ -3,7 +3,7 @@
 
 export type Accion =
   | "adelante" | "atras" | "izquierda" | "derecha" | "saltar" | "agachar" | "sprint"
-  | "camaraLibre" | "subir" | "bajar" | "teletransporte" | "depuracion";
+  | "camaraLibre" | "subir" | "bajar" | "teletransporte" | "depuracion" | "reiniciar";
 
 /** Códigos: los de KeyboardEvent.code, "Raton0".."Raton4" y "RuedaArriba" / "RuedaAbajo". */
 export const CONTROLES_POR_DEFECTO: Record<Accion, string[]> = {
@@ -19,12 +19,13 @@ export const CONTROLES_POR_DEFECTO: Record<Accion, string[]> = {
   bajar: ["ControlLeft"],
   teletransporte: ["KeyT"],
   depuracion: ["F3"],
+  reiniciar: ["KeyR"],
 };
 
 export const NOMBRE_ACCION: Record<Accion, string> = {
   adelante: "Adelante", atras: "Atrás", izquierda: "Izquierda", derecha: "Derecha", saltar: "Saltar", agachar: "Agacharse",
   sprint: "Sprint", camaraLibre: "Cámara libre", subir: "Subir (cámara libre)", bajar: "Bajar (cámara libre)",
-  teletransporte: "Ir al siguiente spot (pruebas)", depuracion: "Datos de depuración",
+  teletransporte: "Ir al siguiente spot (pruebas)", depuracion: "Datos de depuración", reiniciar: "Reiniciar partida (pruebas)",
 };
 
 const CLAVE_GUARDADO = "stf5_controles";

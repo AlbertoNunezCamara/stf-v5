@@ -12,6 +12,8 @@ import { Agua } from "../render/terreno";
 import { Entrada } from "./entrada";
 import { CamaraTerceraPersona, CamaraLibre } from "./camara";
 import { Hud } from "../hud/hud";
+import { Tormenta } from "../sim/tormenta";
+import { MuroTormenta } from "../render/tormenta";
 
 export class Partida {
   private jugador: Personaje;
@@ -25,6 +27,10 @@ export class Partida {
   private mando: Mando = mandoVacio();
   private indiceSpot = 0;
   private destinos: { nombre: string; x: number; z: number }[];
+  private tormenta!: Tormenta;
+  private muro = new MuroTormenta();
+  private relojTormenta = 0;   // acumula tiempo para el daño, que se aplica una vez por segundo
+  private tiempoPartida = 0;
 
   constructor(private mundo: Mundo, private esc: Escena, private agua: Agua, private entrada: Entrada, private hud: Hud) {
     const j = mundo.datos.json;
@@ -34,6 +40,17 @@ export class Partida {
     this.soltarEn(inicio.x + 4, inicio.z + 4);
     this.camTP.yaw = Math.PI * 0.75;
     esc.escena.add(this.modelo.raiz);
+    esc.escena.add(this.muro.malla);
+    this.nuevaPartida();
+  }
+
+  /** Reinicia la tormenta y la vida (de momento el jugador empieza en Villa Encina; el autobús llega después). */
+  private nuevaPartida() {
+    this.tormenta = new Tormenta((Math.random() * 1e9) | 0);
+    this.relojTormenta = 0;
+    this.tiempoPartida = 0;
+    this.jugador.vida = 100;
+    this.jugador.escudo = 0;
   }
 
   /** Coloca al jugador sobre la superficie más alta libre en (x, z). */
@@ -67,6 +84,7 @@ export class Partida {
       }
     }
     if (e.pulsada("depuracion")) this.hud.alternarDepuracion();
+    if (e.pulsada("reiniciar")) { this.nuevaPartida(); const d = this.destinos[1] ?? this.destinos[0]; this.soltarEn(d.x + 4, d.z + 4); }
     if (e.pulsada("teletransporte") && !this.libre) {
       this.indiceSpot = (this.indiceSpot + 1) % this.destinos.length;
       const d = this.destinos[this.indiceSpot];
@@ -92,8 +110,18 @@ export class Partida {
     // simulación con paso fijo
     this.acumulado += dt;
     let n = 0;
+    const vivo = this.jugador.vivo;
+    if (!vivo) this.mando = { ...mandoVacio(), yaw: this.mando.yaw, pitch: this.mando.pitch };
     while (this.acumulado >= DT && n < 6) {
       this.jugador.paso(this.mando, this.mundo.colision, DT);
+      this.tormenta.paso(DT);
+      this.tiempoPartida += DT;
+      // daño de la tormenta: una vez por segundo mientras se esté fuera del círculo
+      if (this.jugador.vivo && this.tormenta.fuera(this.jugador.pos.x, this.jugador.pos.z)) {
+        this.relojTormenta += DT;
+        if (this.relojTormenta >= 1) { this.relojTormenta -= 1; this.jugador.danar(this.tormenta.dano, true); this.hud.golpe(this.tormenta.dano); }
+      } else this.relojTormenta = 0.999;   // al entrar en la tormenta, el primer daño llega enseguida
+
       this.acumulado -= DT;
       n++;
     }
@@ -111,9 +139,11 @@ export class Partida {
     this.agua.actualizar(this.tiempo);
     uViento.value = this.tiempo;
     actualizarNaturaleza(cam.position.x, cam.position.z);
+    this.muro.actualizar(this.tormenta, this.tiempo);
     this.esc.dibujar(cam);
 
     this.hud.actualizar(dt, this.jugador, this.libre, this.mundo, e.bloqueado, this.esc.renderer.info.render);
+    this.hud.partida(this.jugador, this.tormenta, this.tiempoPartida, cam.position.x, cam.position.z);
     e.finFrame();
   }
 }

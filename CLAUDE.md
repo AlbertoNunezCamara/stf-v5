@@ -1,6 +1,6 @@
 # STF V5
 
-Simulador de esports battle royale (16 jugadores, solos/dúos), TypeScript + Three.js, por hitos.
+Simulador de esports battle royale (20 jugadores, solos/dúos), TypeScript + Three.js, por hitos.
 
 - Fuente de verdad del diseño y del progreso: `DOCUMENTO_DISENO.md`. Leerlo antes de trabajar; marcar los hitos y apuntar cada decisión nueva en su "Registro de decisiones".
 - Todo el texto del juego y la comunicación con el usuario, en español.

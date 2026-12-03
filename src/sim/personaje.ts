@@ -30,6 +30,20 @@ export class Personaje {
   /** Tiempo acumulado andando (para la animación). */
   fase = 0;
   private saltoPrevio = false;
+  /** Vida (0–100) y escudo (0–100). El escudo absorbe el daño antes que la vida, salvo el de la tormenta. */
+  vida = 100;
+  escudo = 0;
+  get vivo() { return this.vida > 0; }
+
+  /** Aplica daño. La tormenta y el surge quitan vida directamente. Devuelve el daño hecho. */
+  danar(cantidad: number, ignoraEscudo = false): number {
+    if (!this.vivo) return 0;
+    let resto = cantidad;
+    if (!ignoraEscudo) { const e = Math.min(this.escudo, resto); this.escudo -= e; resto -= e; }
+    const v = Math.min(this.vida, resto);
+    this.vida -= v;
+    return cantidad - resto + v;
+  }
 
   constructor(x: number, y: number, z: number) {
     this.pos = v3(x, y, z);

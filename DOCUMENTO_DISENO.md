@@ -3,14 +3,14 @@
 Simulador de esports de battle royale con construcción. Proyecto nuevo desde cero (no reutiliza STF V1–V4).
 Este documento es la referencia del proyecto: cada decisión tomada se apunta aquí y cada hito se marca al terminar.
 
-- **Estado actual:** Hito 1 terminado (mundo y movimiento). Pendiente: decidir las fases de tormenta antes del Hito 2.
+- **Estado actual:** Hito 1 terminado (mundo y movimiento). En curso: Hito 2 (ciclo de partida).
 - **Última actualización:** 2026-12-03
 
 ---
 
 ## 1. Visión
 
-- Partidas de **16 jugadores**, en **solos** o **dúos**, en un mapa pequeño y fijo hecho a mano.
+- Partidas de **20 jugadores**, en **solos** o **dúos**, en un mapa pequeño y fijo hecho a mano.
 - Tres formas de jugar:
   - **Modo jugador:** juegas tú en tercera persona contra 15 bots.
   - **Modo coach:** ves la partida en 3D como espectador y das órdenes a tu jugador o dúo; el tiempo se puede acelerar.
@@ -56,7 +56,7 @@ src/
 
 ## 3. Formato de partida
 
-- 16 jugadores. Solos: 16 equipos de 1. Dúos: 8 equipos de 2.
+- 20 jugadores. Solos: 20 equipos de 1. Dúos: 10 equipos de 2.
 - Duración: **unos 5 minutos reales**. El reloj que se muestra va **×5** (5 min reales = 25 min "de juego"). Los jugadores se mueven a velocidad normal; la tormenta está diseñada para cerrar en 5 minutos reales.
 - **Reaparición:** solo en dúos, mediante reboot van (sección 9).
 - **Inicio:** autobús con ruta distinta cada partida y salto en paracaídas realista (caída libre, apertura y planeo).
@@ -77,7 +77,9 @@ src/
 | 10 | 8 | — |
 | 11 | 5 | — |
 | 12 | 5 | — |
-| 13–16 | 0 | — |
+| 13–20 | 0 | — |
+
+En dúos, los puestos 9 y 10 dan 0 puntos.
 | **Eliminación** | **+2** | **+2** |
 
 Las tablas se pueden cambiar desde el menú.
@@ -87,7 +89,18 @@ Las tablas se pueden cambiar desde el menú.
 ## 4. Tormenta
 
 - Se cierra por fases, con **daño creciente** fase a fase. Cada fase tiene: espera (tormenta parada) → cierre (tormenta moviéndose).
-- **Número de fases y tiempos:** pendiente. Se decide al terminar el Hito 1, cuando se conozcan las medidas reales del mapa. Ver la sección 15.
+- **6 fases** (decidido el 2026-12-04, con la isla de unos 404 m y ~75 s para cruzarla corriendo). El primer círculo está dentro de la isla y cada círculo nuevo cae al azar dentro del anterior.
+
+| Fase | Espera (s) | Cierre (s) | Diámetro al acabar el cierre | Daño (vida/s) | Límite de surge |
+|---|---|---|---|---|---|
+| 1 | 35 | 25 | 260 m | 1 | 20 |
+| 2 | 25 | 25 | 170 m | 2 | 18 |
+| 3 | 20 | 20 | 100 m | 3 | 15 |
+| 4 | 20 | 20 | 50 m | 5 | 12 |
+| 5 | 15 | 20 | 20 m | 8 | 9 |
+| 6 | 10 | 20 | 0 m | 10 | 6 |
+
+Total ≈ 4 min 15 s reales. Antes de la fase 1 la tormenta cubre fuera de un círculo de 600 m (toda la isla a salvo) mientras dura el autobús y la caída. Los límites de surge son los mismos en solos y dúos (cuentan jugadores, no equipos).
 
 ---
 
@@ -369,7 +382,7 @@ Sin repeticiones por ahora.
 
 ## 15. Pendientes por decidir
 
-- [ ] **Fases de tormenta** (cantidad, tiempos, tamaños, daño) y **límites de surge** por fase: se decide al terminar el Hito 1, con el ancho y el largo reales del mapa.
+- [x] **Fases de tormenta** y **límites de surge**: ver secciones 4 y 5.
 - [ ] Daño y frecuencia de los pulsos de surge (propuesta en la sección 5).
 - [ ] Vida de cada material y de cada pieza; velocidad de construcción.
 - [ ] Números de daño y cadencia por rareza de cada arma.
@@ -387,7 +400,7 @@ Cada hito es jugable y se prueba antes de pasar al siguiente.
 - [x] Los 5 spots grandes y los pequeños montados con el kit
 - [x] Movimiento en 3.ª persona (andar, correr, saltar, agacharse) y colisiones
 - [x] Cámara de jugador y cámara libre
-- [ ] → Preguntar fases de tormenta con medidas reales del mapa (440 × 440 m; isla de unos 404 × 404 m)
+- [x] Fases de tormenta decididas (sección 4)
 
 **Cómo arrancarlo:** `npm install` (solo la primera vez) y `npm run dev`; abrir http://localhost:5173.
 Si se cambia el mapa: `npm run mapa` regenera `public/mapa/` y `docs/mapa_v2.png`.
@@ -400,7 +413,7 @@ escalón máximo 0,55 m · pendiente máxima ≈ 49° · altura de piso 4 m · e
 - [ ] Cofres, botín en el suelo, munición, materiales
 - [ ] Escopeta y fusil (5 rarezas), proyectiles visibles, números de daño
 - [ ] Curaciones, vida y escudo, inventario
-- [ ] Tormenta por fases
+- [x] Tormenta por fases (muro visible, daño por segundo, aviso de fase y distancia a la zona segura; surge pendiente de los bots)
 - [ ] Destrucción del entorno y recogida de materiales
 - [ ] Sonidos básicos
 
@@ -430,7 +443,7 @@ escalón máximo 0,55 m · pendiente máxima ≈ 49° · altura de piso 4 m · e
 
 ### Hito 7: Menú del prototipo
 - [ ] Elegir modo (coach o jugador) y formato (solos o dúos)
-- [ ] 16 jugadores predeterminados, editables (nombre y stats)
+- [ ] 20 jugadores predeterminados, editables (nombre y stats)
 - [ ] Editar la tabla de puntuación
 - [ ] Controles configurables
 - [ ] Guardado en `localStorage`
@@ -458,3 +471,5 @@ escalón máximo 0,55 m · pendiente máxima ≈ 49° · altura de piso 4 m · e
 | 2026-12-04 | Casas vestidas: tejado a dos aguas de teja curva, piñones de entramado y chimeneas del kit medieval (la colisión siguen siendo las rampas de la rejilla, invisibles); esquinas de madera oscura o piedra. Árboles lejanos (a más de ~50 m) con versión simple de tronco y copa en capas. Proyecto en git (sin `assets_fuente/`, que guarda los packs originales) |
 | 2026-12-04 | Montañas más escarpadas: crestas afiladas y barrancos con ruido "ridged" según la altura, estratos de roca en escalones de 3 m en las partes altas y peñascos grandes (rocas del kit escaladas, rojizas en el desierto) en las laderas empinadas. Árboles con modelo completo hasta ~110 m |
 | 2026-12-04 | Las mesetas de spot que caen hacia la costa llevan un talud natural (pendiente ~37°, esquinas redondeadas y borde irregular) en vez de un corte vertical; los peñascos se apoyan en el punto más bajo de su huella; el fondo del mar fuera del mapa sigue el borde (sin línea recta en el agua) |
+| 2026-12-04 | 20 jugadores por partida (solos: 20 equipos; dúos: 10). Tormenta de 6 fases (tabla de la sección 4) y límites de surge 20, 18, 15, 12, 9, 6 |
+| 2026-12-04 | Tormenta implementada: lógica en `src/sim/tormenta.ts` (sin gráficos) con los datos de `src/data/tormenta.ts`. El daño se aplica una vez por segundo y quita vida directamente (no escudo). El reloj mostrado va ×5. De momento el jugador empieza en Villa Encina y **R** reinicia la partida, hasta que llegue el autobús |

@@ -3,6 +3,11 @@
 
 import { Personaje } from "../sim/personaje";
 import { Mundo } from "../world/mundo";
+import { Tormenta } from "../sim/tormenta";
+import { FASES, ESCALA_RELOJ } from "../data/tormenta";
+
+const reloj = (s: number) => { const t = Math.max(0, Math.ceil(s)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+const RUMBOS = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"];
 
 export class Hud {
   private dep: HTMLDivElement;
@@ -13,6 +18,16 @@ export class Hud {
   private fps = 60;
   private zonaActual = "";
   private tZona = 0;
+  private infoTormenta: HTMLDivElement;
+  private barras: HTMLDivElement;
+  private vidaBarra: HTMLDivElement;
+  private vidaTexto: HTMLDivElement;
+  private escudoBarra: HTMLDivElement;
+  private escudoTexto: HTMLDivElement;
+  private velo: HTMLDivElement;
+  private muerte: HTMLDivElement;
+  private golpes: HTMLDivElement;
+  private ayuda: HTMLDivElement;
 
   constructor(raiz: HTMLElement) {
     const div = (cls: string, html = "") => { const d = document.createElement("div"); d.className = cls; d.innerHTML = html; raiz.appendChild(d); return d; };
@@ -20,8 +35,55 @@ export class Hud {
     this.dep = div("depuracion");
     this.zona = div("zona");
     this.aviso = div("aviso-clic", "Haz clic para jugar");
-    div("ayuda", "<b>WASD</b> moverse · <b>Shift</b> sprint · <b>Espacio</b> saltar · <b>Ctrl / C</b> agacharse<br>" +
-      "<b>V</b> cámara libre (Espacio/Ctrl sube/baja) · <b>T</b> ir al siguiente spot · <b>F3</b> datos · <b>Esc</b> soltar ratón");
+    this.velo = div("velo-tormenta");
+    this.infoTormenta = div("info-tormenta");
+    this.barras = div("barras",
+      `<div class="barra-fila"><div class="barra escudo"><div class="relleno"></div></div><span class="num"></span></div>` +
+      `<div class="barra-fila"><div class="barra vida"><div class="relleno"></div></div><span class="num"></span></div>`);
+    [this.escudoBarra, this.vidaBarra] = [...this.barras.querySelectorAll<HTMLDivElement>(".relleno")];
+    [this.escudoTexto, this.vidaTexto] = [...this.barras.querySelectorAll<HTMLDivElement>(".num")];
+    this.golpes = div("golpes");
+    this.muerte = div("muerte", "<b>Has sido eliminado</b><span>La tormenta te ha alcanzado · pulsa <b>R</b> para jugar otra vez</span>");
+    this.ayuda = div("ayuda", "<b>WASD</b> moverse · <b>Shift</b> sprint · <b>Espacio</b> saltar · <b>Ctrl / C</b> agacharse<br>" +
+      "<b>V</b> cámara libre (Espacio/Ctrl sube/baja) · <b>T</b> ir al siguiente spot · <b>R</b> reiniciar · <b>F3</b> datos · <b>Esc</b> soltar ratón");
+  }
+
+  /** Número de daño recibido que sube y se desvanece. */
+  golpe(n: number) {
+    const d = document.createElement("div");
+    d.className = "golpe";
+    d.textContent = "−" + n;
+    d.style.left = 48 + Math.random() * 4 + "%";
+    this.golpes.appendChild(d);
+    setTimeout(() => d.remove(), 900);
+  }
+
+  /** Tormenta, vida y escudo. */
+  partida(p: { vida: number; escudo: number; vivo: boolean; pos: { x: number; z: number } }, t: Tormenta, tiempo: number, camX: number, camZ: number) {
+    this.vidaBarra.style.width = p.vida + "%";
+    this.escudoBarra.style.width = p.escudo + "%";
+    this.vidaTexto.textContent = String(Math.ceil(p.vida));
+    this.escudoTexto.textContent = String(Math.ceil(p.escudo));
+    this.muerte.style.display = p.vivo ? "none" : "";
+    this.velo.style.opacity = t.fuera(camX, camZ) ? "1" : "0";
+
+    const fase = Math.min(t.fase + 1, FASES.length);
+    let linea: string;
+    if (t.estado === "previa") linea = `La tormenta aparece en ${reloj(t.restante * ESCALA_RELOJ)}`;
+    else if (t.estado === "espera") linea = `Fase ${fase} · la tormenta se cierra en <b>${reloj(t.restante * ESCALA_RELOJ)}</b>`;
+    else if (t.estado === "cierre") linea = `Fase ${fase} · <b class="cerrando">la tormenta se está cerrando</b> · ${reloj(t.restante * ESCALA_RELOJ)}`;
+    else linea = "La tormenta se ha cerrado del todo";
+    // distancia y rumbo hasta la próxima zona segura
+    const obj = t.estado === "final" ? t.actual : t.siguiente;
+    const dx = obj.x - p.pos.x, dz = obj.z - p.pos.z;
+    const dist = Math.hypot(dx, dz) - obj.r;
+    let zona = "Dentro de la próxima zona segura";
+    if (dist > 0) {
+      const ang = Math.atan2(dx, -dz);   // 0 = norte (−z), sentido horario
+      zona = `Próxima zona segura a <b>${Math.ceil(dist)} m</b> al ${RUMBOS[((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8]}`;
+    }
+    this.infoTormenta.innerHTML = `<div>${linea}</div><div class="sub">${zona} · daño ${t.dano}/s · surge ${t.limiteSurge}</div>` +
+      `<div class="sub">Tiempo de partida ${reloj(tiempo * ESCALA_RELOJ)}</div>`;
   }
 
   alternarDepuracion() { this.verDep = !this.verDep; this.dep.style.display = this.verDep ? "" : "none"; }
@@ -29,6 +91,7 @@ export class Hud {
   actualizar(dt: number, p: Personaje, libre: boolean, mundo: Mundo, bloqueado: boolean, info: { calls: number; triangles: number }) {
     this.fps += (1 / Math.max(dt, 1e-4) - this.fps) * 0.05;
     this.aviso.style.display = bloqueado ? "none" : "";
+    this.ayuda.style.display = bloqueado ? "none" : "";   // los controles se ven solo con el juego en pausa
     this.mira.style.display = libre ? "none" : "";
 
     // zona: spot más cercano dentro de su radio
