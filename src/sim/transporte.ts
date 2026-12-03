@@ -5,7 +5,7 @@ import { Azar } from "../core/mates";
 import { CENTRO_ISLA } from "../data/tormenta";
 
 export const TRANSPORTE = {
-  altura: 110,        // m sobre el nivel del mar
+  altura: 150,        // m sobre el nivel del mar: con el paracaídas abierto desde el salto se llega a cualquier punto de la isla
   velocidad: 20,      // m/s
   radioRuta: 250,     // la ruta empieza y acaba a esta distancia del centro (sobre el mar)
   desvio: 70,         // la ruta pasa a esta distancia máxima del centro de la isla

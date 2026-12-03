@@ -31,12 +31,12 @@ export const MAPA = {
 
 /** Caída libre y paracaídas. */
 export const AIRE = {
-  caidaNormal: 20,        // m/s hacia abajo en caída libre
+  caidaNormal: 18,        // m/s hacia abajo en caída libre
   caidaPicado: 32,        // mirando hacia abajo (picado)
-  horizontalCaida: 11,    // m/s de desplazamiento máximo en caída libre
-  aceleracionCaida: 14,
+  horizontalCaida: 17,    // m/s de desplazamiento máximo en caída libre
+  aceleracionCaida: 16,
   alturaAperturaAuto: 30, // m sobre el suelo: el paracaídas se abre solo
-  descensoPlaneo: 4.5,    // m/s hacia abajo con el paracaídas
-  horizontalPlaneo: 10,
-  aceleracionPlaneo: 8,
+  descensoPlaneo: 4,    // m/s hacia abajo con el paracaídas
+  horizontalPlaneo: 15,
+  aceleracionPlaneo: 10,
 };

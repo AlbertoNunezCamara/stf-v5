@@ -55,3 +55,44 @@ export class MuroTormenta {
     this.mat.uniforms.uTiempo.value = tiempo;
   }
 }
+
+/**
+ * Circunferencia blanca pegada al suelo con el borde de la próxima zona segura.
+ * Es una cinta de 1,2 m de ancho que sigue el relieve (y el agua), con el centro hacia arriba para que se vea.
+ */
+export class AnilloZona {
+  readonly malla: THREE.Mesh;
+  private clave = "";
+
+  constructor(private altura: (x: number, z: number) => number) {
+    const m = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -4 });
+    this.malla = new THREE.Mesh(new THREE.BufferGeometry(), m);
+    this.malla.renderOrder = 4;
+    this.malla.frustumCulled = false;
+  }
+
+  actualizar(t: Tormenta) {
+    const c = t.estado === "final" ? t.actual : t.siguiente;
+    this.malla.visible = t.estado !== "previa" && t.estado !== "final" && c.r > 0.5;
+    const clave = `${c.x.toFixed(2)},${c.z.toFixed(2)},${c.r.toFixed(2)}`;
+    if (clave === this.clave || !this.malla.visible) return;
+    this.clave = clave;
+    const n = Math.max(48, Math.ceil(c.r * 2 * Math.PI / 1.5)), ancho = 0.6;
+    const pos = new Float32Array((n + 1) * 2 * 3), idx: number[] = [];
+    for (let k = 0; k <= n; k++) {
+      const a = (k / n) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+      for (let l = 0; l < 2; l++) {
+        const r = c.r + (l ? ancho : -ancho), x = c.x + ca * r, z = c.z + sa * r;
+        const o = (k * 2 + l) * 3;
+        pos[o] = x; pos[o + 1] = this.altura(x, z) + 0.35; pos[o + 2] = z;
+      }
+      if (k < n) { const b = k * 2; idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    this.malla.geometry.dispose();
+    this.malla.geometry = g;
+  }
+}

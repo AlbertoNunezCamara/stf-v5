@@ -13,7 +13,7 @@ import { Entrada } from "./entrada";
 import { CamaraTerceraPersona, CamaraLibre } from "./camara";
 import { Hud } from "../hud/hud";
 import { Tormenta } from "../sim/tormenta";
-import { MuroTormenta } from "../render/tormenta";
+import { MuroTormenta, AnilloZona } from "../render/tormenta";
 import { Transporte } from "../sim/transporte";
 import { crearDirigible, crearParacaidas } from "../render/transporte";
 
@@ -31,6 +31,7 @@ export class Partida {
   private destinos: { nombre: string; x: number; z: number }[];
   private tormenta!: Tormenta;
   private muro = new MuroTormenta();
+  private anillo!: AnilloZona;
   private relojTormenta = 0;   // acumula tiempo para el daño, que se aplica una vez por segundo
   private tiempoPartida = 0;
   private transporte!: Transporte;
@@ -47,7 +48,10 @@ export class Partida {
     this.soltarEn(inicio.x + 4, inicio.z + 4);
     this.camTP.yaw = Math.PI * 0.75;
     esc.escena.add(this.modelo.raiz);
-    esc.escena.add(this.muro.malla, this.dirigible, this.paracaidas);
+    const ter = mundo.datos.terreno;
+    // el anillo sigue el terreno y el agua
+    this.anillo = new AnilloZona((x, z) => Math.max(ter.altura(x, z), ter.nivelAgua(x, z), 0));
+    esc.escena.add(this.muro.malla, this.anillo.malla, this.dirigible, this.paracaidas);
     this.nuevaPartida();
   }
 
@@ -148,7 +152,7 @@ export class Partida {
       if (this.jugador.vivo && this.tormenta.fuera(this.jugador.pos.x, this.jugador.pos.z)) {
         this.relojTormenta += DT;
         if (this.relojTormenta >= 1) { this.relojTormenta -= 1; this.jugador.danar(this.tormenta.dano, true); this.hud.golpe(this.tormenta.dano); }
-      } else this.relojTormenta = 0.999;   // al entrar en la tormenta, el primer daño llega enseguida
+      } else this.relojTormenta = 0;   // el primer daño llega tras 1 s dentro de la tormenta
 
       this.acumulado -= DT;
       n++;
@@ -184,6 +188,7 @@ export class Partida {
     uViento.value = this.tiempo;
     actualizarNaturaleza(cam.position.x, cam.position.z);
     this.muro.actualizar(this.tormenta, this.tiempo);
+    this.anillo.actualizar(this.tormenta);
     this.esc.dibujar(cam);
 
     this.hud.actualizar(dt, this.jugador, this.libre, this.mundo, e.bloqueado, this.esc.renderer.info.render);
