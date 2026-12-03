@@ -139,9 +139,21 @@ crestas = [  # (puntos, altura, anchura)
     ([(120, 250), (135, 265)], 14, 28),                                     # loma de la granja
 ]
 rid = 1 - np.abs(2 * fbm(14, 4, 21) - 1)
+monte = np.zeros((N, N))      # altura aportada por las montañas
 for k, (pts, H, w) in enumerate(crestas):
     g = gauss_polilinea(suavizar(pts, 10), w)
-    h += 0.8 * H * g * (0.55 + 0.45 * rid) * suave(0, 0.12, F)
+    monte += 0.8 * H * g * (0.55 + 0.45 * rid) * suave(0, 0.12, F)
+# relieve de montaña: crestas afiladas y barrancos (ruido "ridged"), más marcados cuanto más alto
+cresta = (1 - np.abs(2 * fbm(26, 4, 55) - 1)) ** 2
+barranco = (1 - np.abs(2 * fbm(11, 3, 61) - 1)) ** 3
+fuerza = suave(4, 30, monte)
+monte = monte * (0.82 + 0.3 * cresta * fuerza) - 7 * barranco * fuerza
+# estratos de roca: escalones de 3 m suavizados en las partes altas (cortados estilo acantilado)
+paso = 3.0
+t = monte / paso
+esc_roca = (np.floor(t) + suave(0.55, 1.0, t - np.floor(t))) * paso
+monte = monte + (esc_roca - monte) * 0.75 * suave(12, 24, monte)
+h += np.maximum(monte, 0)
 h += 13 * np.exp(-((X - 490) ** 2 + (Y - 112) ** 2) / (2 * 38 ** 2)) * suave(0, 0.12, F)   # colina de la hacienda
 
 # ---------------------------------------------------------------- desierto
@@ -636,6 +648,10 @@ arbustos = [[x, y, int(desierto[int(y), int(x)] > 0.5), round(vr.uniform(0.6, 1.
 rocas = [[x, y, int(desierto[int(y), int(x)] > 0.5), round(vr.uniform(0.6, 2.2), 2), round(vr.uniform(0, 6.28), 2)]
          for x, y in muestrear(7, lambda ix, iy: 0.04 + 0.35 * suave(0.4, 0.9, pend2[iy, ix]))]
 
+# peñascos grandes en las laderas empinadas de las montañas
+penas = [[x, y, int(desierto[int(y), int(x)] > 0.5), round(vr.uniform(2.2, 4.5), 2), round(vr.uniform(0, 6.28), 2)]
+         for x, y in muestrear(9, lambda ix, iy: 0.55 * suave(0.6, 1.2, pendiente[iy, ix]) * suave(6, 16, hj[iy, ix]))]
+
 datos = {
     "tamano": N,
     "rejilla": {"tile": TILE, "piso": PISO, "y0": Y0},
@@ -644,8 +660,8 @@ datos = {
     "carreteras": [{"asfalto": bool(a), "puntos": [[round(p[0] * K, 2), round(p[1] * K, 2)] for p in suavizar(pts, 10)]}
                    for pts, a in carreteras],
     "rios": [{"nombre": n, "puntos": [[round(p[0] * K, 2), round(p[1] * K, 2)] for p in pl]} for n, pl in info_rios],
-    "arboles": arboles, "cactus": cactus, "arbustos": arbustos, "rocas": rocas,
+    "arboles": arboles, "cactus": cactus, "arbustos": arbustos, "rocas": rocas, "penas": penas,
 }
 with open(os.path.join(SAL, "mapa.json"), "w", encoding="utf-8") as f:
     json.dump(datos, f, ensure_ascii=False, separators=(",", ":"))
-print("exportado: árboles", len(arboles), "cactus", len(cactus), "arbustos", len(arbustos), "rocas", len(rocas))
+print("exportado: árboles", len(arboles), "cactus", len(cactus), "arbustos", len(arbustos), "rocas", len(rocas), "peñascos", len(penas))

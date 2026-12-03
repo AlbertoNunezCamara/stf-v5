@@ -23,6 +23,8 @@ export interface JsonMapa {
   cactus: number[][];    // x, z, escala
   arbustos: number[][];  // x, z, desierto(0/1), escala
   rocas: number[][];     // x, z, desierto(0/1), escala, giro
+  /** Peñascos grandes de las laderas: [x, z, desierto, escala, giro]. */
+  penas?: number[][];
 }
 
 export class Terreno {

@@ -128,9 +128,23 @@ export async function cargarNaturaleza(datos: DatosMapa): Promise<THREE.Group> {
 
   const giro = () => az.rango(0, Math.PI * 2);
   const conTipo = (tipo: number) => j.arboles.filter((a) => a[2] === tipo).map(([x, z, , esc]) => ({ x, z, esc, giro: giro(), hundir: 0.1 }));
-  instanciar(pinos, conTipo(0), true, pinoSimple, 50);
-  instanciar(arboles, conTipo(1), true, arbolSimple, 50);
+  instanciar(pinos, conTipo(0), true, pinoSimple, 110);
+  instanciar(arboles, conTipo(1), true, arbolSimple, 110);
   instanciar(arbustos, j.arbustos.filter((a) => !a[2]).map(([x, z, , esc]) => ({ x, z, esc: esc * 0.85, giro: giro(), hundir: 0.05 })), false);
   instanciar(rocas, j.rocas.filter((r) => !r[2]).map(([x, z, , esc, gr]) => ({ x, z, esc: esc * 0.8, giro: gr, hundir: esc * 0.2 })), true);
+
+  // peñascos de las laderas: las mismas rocas, mucho más grandes; en el desierto con la textura rojiza
+  const texDesierto = await new THREE.TextureLoader().loadAsync(RUTA + "Rocks_Desert_Diffuse.png");
+  texDesierto.colorSpace = THREE.SRGBColorSpace;
+  texDesierto.flipY = false;
+  const rocasDesierto = rocas.map((v) => v.map((pz) => {
+    const m = (pz.mat as THREE.MeshStandardMaterial).clone();
+    m.map = texDesierto;
+    return { ...pz, mat: m };
+  }));
+  const penas = j.penas ?? [];
+  const pena = (r: number[]) => ({ x: r[0], z: r[1], esc: r[3], giro: r[4], hundir: r[3] * 0.45 });
+  instanciar(rocas, penas.filter((r) => !r[2]).map(pena), true, undefined, 400);
+  instanciar(rocasDesierto, penas.filter((r) => r[2]).map(pena), true, undefined, 400);
   return grupo;
 }
