@@ -14,6 +14,8 @@ import { CamaraTerceraPersona, CamaraLibre } from "./camara";
 import { Hud } from "../hud/hud";
 import { Tormenta } from "../sim/tormenta";
 import { MuroTormenta } from "../render/tormenta";
+import { Transporte } from "../sim/transporte";
+import { crearDirigible, crearParacaidas } from "../render/transporte";
 
 export class Partida {
   private jugador: Personaje;
@@ -31,6 +33,11 @@ export class Partida {
   private muro = new MuroTormenta();
   private relojTormenta = 0;   // acumula tiempo para el daño, que se aplica una vez por segundo
   private tiempoPartida = 0;
+  private transporte!: Transporte;
+  /** true mientras el jugador va dentro del dirigible. */
+  private aBordo = true;
+  private dirigible = crearDirigible();
+  private paracaidas = crearParacaidas();
 
   constructor(private mundo: Mundo, private esc: Escena, private agua: Agua, private entrada: Entrada, private hud: Hud) {
     const j = mundo.datos.json;
@@ -40,13 +47,20 @@ export class Partida {
     this.soltarEn(inicio.x + 4, inicio.z + 4);
     this.camTP.yaw = Math.PI * 0.75;
     esc.escena.add(this.modelo.raiz);
-    esc.escena.add(this.muro.malla);
+    esc.escena.add(this.muro.malla, this.dirigible, this.paracaidas);
     this.nuevaPartida();
   }
 
-  /** Reinicia la tormenta y la vida (de momento el jugador empieza en Villa Encina; el autobús llega después). */
+  /** Nueva partida: dirigible con ruta nueva, tormenta en espera hasta que todos hayan caído, vida al máximo. */
   private nuevaPartida() {
-    this.tormenta = new Tormenta((Math.random() * 1e9) | 0);
+    const semilla = (Math.random() * 1e9) | 0;
+    this.transporte = new Transporte(semilla);
+    this.aBordo = true;
+    this.jugador.aire = "no";
+    // la tormenta no empieza hasta que acaba la ruta y da tiempo a aterrizar
+    this.tormenta = new Tormenta(semilla ^ 0x5bd1e995, this.transporte.duracion + 12);
+    this.camTP.yaw = this.transporte.yaw + Math.PI / 2;
+    this.camTP.pitch = -0.35;
     this.relojTormenta = 0;
     this.tiempoPartida = 0;
     this.jugador.vida = 100;
@@ -84,8 +98,10 @@ export class Partida {
       }
     }
     if (e.pulsada("depuracion")) this.hud.alternarDepuracion();
-    if (e.pulsada("reiniciar")) { this.nuevaPartida(); const d = this.destinos[1] ?? this.destinos[0]; this.soltarEn(d.x + 4, d.z + 4); }
+    if (e.pulsada("reiniciar")) this.nuevaPartida();
     if (e.pulsada("teletransporte") && !this.libre) {
+      this.aBordo = false;
+      this.jugador.aire = "no";
       this.indiceSpot = (this.indiceSpot + 1) % this.destinos.length;
       const d = this.destinos[this.indiceSpot];
       this.soltarEn(d.x + 3, d.z + 3);
@@ -113,7 +129,19 @@ export class Partida {
     const vivo = this.jugador.vivo;
     if (!vivo) this.mando = { ...mandoVacio(), yaw: this.mando.yaw, pitch: this.mando.pitch };
     while (this.acumulado >= DT && n < 6) {
-      this.jugador.paso(this.mando, this.mundo.colision, DT);
+      this.transporte.paso(DT);
+      if (this.aBordo) {
+        // a bordo: el jugador viaja colgado bajo la góndola; salta con Saltar o al acabar la ruta
+        const b = this.transporte.posicion(), j = this.jugador;
+        j.pos.x = j.prev.x = Math.min(Math.max(b.x, 1), this.mundo.datos.json.tamano - 1);
+        j.pos.z = j.prev.z = Math.min(Math.max(b.z, 1), this.mundo.datos.json.tamano - 1);
+        j.pos.y = j.prev.y = b.y - 3;
+        const dentroMapa = b.x > 2 && b.z > 2 && b.x < this.mundo.datos.json.tamano - 2 && b.z < this.mundo.datos.json.tamano - 2;
+        if ((dentroMapa && this.transporte.puedeSaltar && e.pulsada("saltar")) || this.transporte.terminado) {
+          this.aBordo = false;
+          j.saltarDelTransporte(this.transporte.vx * 0.4, this.transporte.vz * 0.4);
+        }
+      } else this.jugador.paso(this.mando, this.mundo.colision, DT);
       this.tormenta.paso(DT);
       this.tiempoPartida += DT;
       // daño de la tormenta: una vez por segundo mientras se esté fuera del círculo
@@ -132,9 +160,25 @@ export class Partida {
     const p = interpolar(this.jugador, alfa);
     const pv = new THREE.Vector3(p.x, p.y, p.z);
     this.modelo.actualizar(this.jugador, pv, dt);
+    this.modelo.raiz.visible = !this.aBordo;
+    // en caída libre el cuerpo va tumbado hacia delante; con el paracaídas, de pie y con la vela encima
+    const j = this.jugador;
+    this.modelo.raiz.rotation.x = j.aire === "caida" ? -1.25 : 0;
+    this.modelo.raiz.rotation.order = "YXZ";
+    this.paracaidas.visible = j.aire === "planeo";
+    this.paracaidas.position.copy(pv);
+    this.paracaidas.rotation.y = this.modelo.raiz.rotation.y;
+    // dirigible
+    const b = this.transporte.posicion();
+    this.dirigible.visible = this.transporte.t < this.transporte.duracion + 8;
+    this.dirigible.position.set(b.x + this.transporte.vx * Math.max(0, this.transporte.t - this.transporte.duracion), b.y + 1, b.z + this.transporte.vz * Math.max(0, this.transporte.t - this.transporte.duracion));
+    this.dirigible.rotation.y = this.transporte.yaw;
+    for (const h of this.dirigible.userData.helices as THREE.Object3D[]) h.rotation.z += dt * 12;
+
     const cam = this.esc.camara;
+    this.camTP.distancia = this.aBordo ? 34 : j.aire !== "no" ? 7 : 3.1;
     if (this.libre) this.camLibre.colocar(cam);
-    else this.camTP.colocar(cam, pv, this.jugador.alturaOjos, this.mundo.colision, dt);
+    else this.camTP.colocar(cam, this.aBordo ? new THREE.Vector3(b.x, b.y - 2, b.z) : pv, this.jugador.alturaOjos, this.mundo.colision, dt);
     this.esc.seguirSombras(this.libre ? cam.position.clone().add(new THREE.Vector3(0, 0, -40).applyEuler(cam.rotation)) : pv);
     this.agua.actualizar(this.tiempo);
     uViento.value = this.tiempo;
@@ -144,6 +188,9 @@ export class Partida {
 
     this.hud.actualizar(dt, this.jugador, this.libre, this.mundo, e.bloqueado, this.esc.renderer.info.render);
     this.hud.partida(this.jugador, this.tormenta, this.tiempoPartida, cam.position.x, cam.position.z);
+    this.hud.indicacion(this.aBordo
+      ? (this.transporte.puedeSaltar ? "Pulsa <b>Espacio</b> para saltar del dirigible" : "Preparando el salto…")
+      : j.aire === "caida" ? "Pulsa <b>Espacio</b> para abrir el paracaídas · mira hacia abajo y avanza para caer en picado" : "");
     e.finFrame();
   }
 }

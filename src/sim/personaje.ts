@@ -2,7 +2,7 @@
 // Lo usan tanto el jugador humano como los bots (mismo código, mismas reglas).
 
 import { V3, v3, clamp } from "../core/mates";
-import { PERSONAJE as K, MAPA } from "../data/fisica";
+import { PERSONAJE as K, MAPA, AIRE } from "../data/fisica";
 import { MundoColision } from "./colision";
 
 /** Lo que el controlador (teclado o IA) pide en un tick. */
@@ -33,6 +33,10 @@ export class Personaje {
   /** Vida (0–100) y escudo (0–100). El escudo absorbe el daño antes que la vida, salvo el de la tormenta. */
   vida = 100;
   escudo = 0;
+  /** En el aire tras saltar del transporte: caída libre o paracaídas abierto. */
+  aire: "no" | "caida" | "planeo" = "no";
+  /** Daño total hecho a otros jugadores (decide quién va "por debajo" en el surge). */
+  danoHecho = 0;
   get vivo() { return this.vida > 0; }
 
   /** Aplica daño. La tormenta y el surge quitan vida directamente. Devuelve el daño hecho. */
@@ -60,6 +64,7 @@ export class Personaje {
     this.yaw = m.yaw;
     this.pitch = m.pitch;
     const t = mundo.terreno;
+    if (this.aire !== "no") { this.pasoAire(m, mundo, dt); return; }
 
     // agacharse / levantarse (si hay techo, se sigue agachado)
     if (m.agachar && !this.nadando) this.agachado = true;
@@ -144,6 +149,60 @@ export class Personaje {
     if (this.nadando) { this.enSuelo = false; this.agachado = false; }
 
     if (this.enSuelo) this.fase += this.velocidadHorizontal * dt;
+  }
+
+  private saltoPrevioAire = false;
+
+  /** Sale del transporte en caída libre. El botón de salto que se usó no abre el paracaídas hasta soltarlo. */
+  saltarDelTransporte(vx: number, vz: number) {
+    this.aire = "caida";
+    this.vel.x = vx; this.vel.z = vz; this.vel.y = -4;
+    this.saltoPrevioAire = true;
+    this.enSuelo = false;
+  }
+
+  /** Salto desde el transporte: caída libre controlada y paracaídas (se abre con Saltar o solo, cerca del suelo). */
+  private pasoAire(m: Mando, mundo: MundoColision, dt: number) {
+    const p = this.pos, v = this.vel, t = mundo.terreno;
+    this.agachado = false;
+    const sueloBajo = Math.max(t.altura(p.x, p.z), t.nivelAgua(p.x, p.z));
+    const alturaSobreSuelo = p.y - sueloBajo;
+    if (this.aire === "caida" && ((m.saltar && !this.saltoPrevioAire) || alturaSobreSuelo < AIRE.alturaAperturaAuto)) this.aire = "planeo";
+    this.saltoPrevioAire = m.saltar;
+    this.saltoPrevio = m.saltar;   // que el botón de abrir el paracaídas no se convierta en un salto al aterrizar
+
+    const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
+    let wx = -sy * m.adelante + cy * m.derecha, wz = -cy * m.adelante - sy * m.derecha;
+    const wl = Math.hypot(wx, wz);
+    if (wl > 1) { wx /= wl; wz /= wl; }
+    let vmax: number, acel: number, objetivoY: number;
+    if (this.aire === "caida") {
+      // mirar hacia abajo y avanzar = picado (más rápido hacia abajo, menos hacia delante)
+      const picado = m.adelante > 0 ? clamp((-this.pitch - 0.3) / 0.8, 0, 1) : 0;
+      vmax = AIRE.horizontalCaida * (1 - 0.45 * picado);
+      acel = AIRE.aceleracionCaida;
+      objetivoY = -(AIRE.caidaNormal + (AIRE.caidaPicado - AIRE.caidaNormal) * picado);
+    } else {
+      vmax = AIRE.horizontalPlaneo * (m.adelante < 0 ? 0.4 : 1);
+      acel = AIRE.aceleracionPlaneo;
+      objetivoY = -AIRE.descensoPlaneo;
+    }
+    const ox = wx * vmax - v.x, oz = wz * vmax - v.z, ol = Math.hypot(ox, oz), maxD = acel * dt;
+    if (ol > maxD) { v.x += (ox / ol) * maxD; v.z += (oz / ol) * maxD; } else { v.x += ox; v.z += oz; }
+    v.y += clamp(objetivoY - v.y, -30 * dt, 30 * dt);
+
+    const pos2 = { x: p.x + v.x * dt, z: p.z + v.z * dt };
+    mundo.resolverHorizontal(pos2, K.radio, p.y, p.y + K.alto, 0.15);
+    p.x = clamp(pos2.x, 0.5, MAPA.tamano - 0.5);
+    p.z = clamp(pos2.z, 0.5, MAPA.tamano - 0.5);
+    const ny = p.y + v.y * dt;
+    const suelo = mundo.suelo(p.x, p.z, p.y + 0.3, K.radio);
+    const agua = t.nivelAgua(p.x, p.z);
+    if (ny <= suelo) {             // aterrizaje
+      p.y = suelo; v.y = 0; this.aire = "no"; this.enSuelo = true;
+    } else if (agua - ny > K.profundidadNado) {
+      p.y = ny; this.aire = "no"; this.nadando = true;
+    } else { p.y = ny; this.enSuelo = false; }
   }
 }
 

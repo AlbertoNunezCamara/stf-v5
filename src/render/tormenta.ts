@@ -49,7 +49,7 @@ export class MuroTormenta {
 
   actualizar(t: Tormenta, tiempo: number) {
     const c = t.actual;
-    this.malla.visible = c.r > 0.5;
+    this.malla.visible = c.r > 0.5 && t.estado !== "previa";
     this.malla.position.set(c.x, -60, c.z);
     this.malla.scale.set(Math.max(c.r, 0.5), 400, Math.max(c.r, 0.5));
     this.mat.uniforms.uTiempo.value = tiempo;

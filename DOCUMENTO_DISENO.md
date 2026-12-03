@@ -100,7 +100,7 @@ Las tablas se pueden cambiar desde el menú.
 | 5 | 15 | 20 | 20 m | 8 | 9 |
 | 6 | 10 | 20 | 0 m | 10 | 6 |
 
-Total ≈ 4 min 15 s reales. Antes de la fase 1 la tormenta cubre fuera de un círculo de 600 m (toda la isla a salvo) mientras dura el autobús y la caída. Los límites de surge son los mismos en solos y dúos (cuentan jugadores, no equipos).
+Total ≈ 4 min 15 s reales. Antes de la fase 1 la tormenta cubre fuera de un círculo de 1000 m (toda la isla y la ruta del dirigible a salvo) mientras dura el autobús y la caída. Los límites de surge son los mismos en solos y dúos (cuentan jugadores, no equipos).
 
 ---
 
@@ -112,7 +112,7 @@ Cada fase tiene un **límite de jugadores vivos** (L). Si hay más vivos que el 
 
 - **Sin surge:** vivos ≤ límite que aplica.
 - **WARNING:** la tormenta está parada y los vivos superan el límite de la fase que va a cerrarse a continuación.
-- **ACTIVO:** se aplica daño a los `vivos − L` jugadores con menos daño hecho.
+- **ACTIVO:** se aplica daño a los `vivos − L` jugadores con menos daño hecho: **25 de daño cada 5 segundos** a cada uno de los que van por debajo (primero al escudo y luego a la vida, como un disparo).
 
 ### Reglas (con L₍k₎ el límite de la fase k)
 
@@ -409,7 +409,7 @@ Si se cambia el mapa: `npm run mapa` regenera `public/mapa/` y `docs/mapa_v2.png
 escalón máximo 0,55 m · pendiente máxima ≈ 49° · altura de piso 4 m · escaleras de 5,2 m de largo.
 
 ### Hito 2: Ciclo de partida
-- [ ] Autobús con ruta aleatoria, salto y paracaídas
+- [x] Transporte con ruta aleatoria (un dirigible propio), salto, caída libre con picado y paracaídas
 - [ ] Cofres, botín en el suelo, munición, materiales
 - [ ] Escopeta y fusil (5 rarezas), proyectiles visibles, números de daño
 - [ ] Curaciones, vida y escudo, inventario
@@ -473,3 +473,5 @@ escalón máximo 0,55 m · pendiente máxima ≈ 49° · altura de piso 4 m · e
 | 2026-12-04 | Las mesetas de spot que caen hacia la costa llevan un talud natural (pendiente ~37°, esquinas redondeadas y borde irregular) en vez de un corte vertical; los peñascos se apoyan en el punto más bajo de su huella; el fondo del mar fuera del mapa sigue el borde (sin línea recta en el agua) |
 | 2026-12-04 | 20 jugadores por partida (solos: 20 equipos; dúos: 10). Tormenta de 6 fases (tabla de la sección 4) y límites de surge 20, 18, 15, 12, 9, 6 |
 | 2026-12-04 | Tormenta implementada: lógica en `src/sim/tormenta.ts` (sin gráficos) con los datos de `src/data/tormenta.ts`. El daño se aplica una vez por segundo y quita vida directamente (no escudo). El reloj mostrado va ×5. De momento el jugador empieza en Villa Encina y **R** reinicia la partida, hasta que llegue el autobús |
+| 2026-12-04 | Surge: 25 de daño cada 5 s a cada jugador que va por debajo con el surge ACTIVO (gasta escudo y luego vida). Implementado en `src/sim/surge.ts`; se verá en partida cuando haya bots |
+| 2026-12-04 | Transporte inicial: dirigible de diseño propio que cruza la isla en línea recta a 110 m y 20 m/s (25 s de ruta) por una ruta distinta cada partida; se salta con Espacio y al final de la ruta saltan todos. Caída libre a 20 m/s (32 m/s en picado), paracaídas que se abre con Espacio o solo a 30 m del suelo y baja a 4,5 m/s. La tormenta empieza 12 s después de acabar la ruta |

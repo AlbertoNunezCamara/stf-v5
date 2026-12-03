@@ -18,7 +18,7 @@ export const FASES: FaseTormenta[] = [
 ];
 
 /** Antes de la fase 1 (autobús y caída) la tormenta deja fuera solo el mar lejano. */
-export const DIAMETRO_INICIAL = 600;
+export const DIAMETRO_INICIAL = 1000;
 /** Centro aproximado de la isla y radio en el que debe caer el primer círculo. */
 export const CENTRO_ISLA = { x: 220, z: 220, radio: 50 };
 /** El reloj de partida que se muestra va ×5 respecto al tiempo real. */

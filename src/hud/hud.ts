@@ -28,6 +28,7 @@ export class Hud {
   private muerte: HTMLDivElement;
   private golpes: HTMLDivElement;
   private ayuda: HTMLDivElement;
+  private indic: HTMLDivElement;
 
   constructor(raiz: HTMLElement) {
     const div = (cls: string, html = "") => { const d = document.createElement("div"); d.className = cls; d.innerHTML = html; raiz.appendChild(d); return d; };
@@ -43,9 +44,16 @@ export class Hud {
     [this.escudoBarra, this.vidaBarra] = [...this.barras.querySelectorAll<HTMLDivElement>(".relleno")];
     [this.escudoTexto, this.vidaTexto] = [...this.barras.querySelectorAll<HTMLDivElement>(".num")];
     this.golpes = div("golpes");
+    this.indic = div("indicacion");
     this.muerte = div("muerte", "<b>Has sido eliminado</b><span>La tormenta te ha alcanzado · pulsa <b>R</b> para jugar otra vez</span>");
     this.ayuda = div("ayuda", "<b>WASD</b> moverse · <b>Shift</b> sprint · <b>Espacio</b> saltar · <b>Ctrl / C</b> agacharse<br>" +
       "<b>V</b> cámara libre (Espacio/Ctrl sube/baja) · <b>T</b> ir al siguiente spot · <b>R</b> reiniciar · <b>F3</b> datos · <b>Esc</b> soltar ratón");
+  }
+
+  /** Mensaje de ayuda contextual en la parte baja de la pantalla ("" lo oculta). */
+  indicacion(html: string) {
+    if (this.indic.innerHTML !== html) this.indic.innerHTML = html;
+    this.indic.style.display = html ? "" : "none";
   }
 
   /** Número de daño recibido que sube y se desvanece. */
