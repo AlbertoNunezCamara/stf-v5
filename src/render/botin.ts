@@ -3,17 +3,11 @@
 import * as THREE from "three";
 import { Botin } from "../sim/botin";
 import { Proyectiles } from "../sim/proyectiles";
-import { imagenObjeto, colorObjeto } from "../data/objetos";
+import { colorObjeto } from "../data/objetos";
+import { mallaObjeto } from "./objetos3d";
 import { MallasPiezas } from "./piezas";
 import { MallasModelos } from "./modelos";
 
-const cargador = new THREE.TextureLoader();
-const texturas = new Map<string, THREE.Texture>();
-function textura(url: string): THREE.Texture {
-  let t = texturas.get(url);
-  if (!t) { t = cargador.load(url); t.colorSpace = THREE.SRGBColorSpace; texturas.set(url, t); }
-  return t;
-}
 
 /** Objetos del suelo (una tarjeta con su imagen y un haz del color de su rareza) y cofres. */
 export class VistaBotin {
@@ -22,7 +16,7 @@ export class VistaBotin {
   private cofres = new Map<number, THREE.Group>();
   private version = -1;
   private geoHaz = new THREE.CylinderGeometry(0.05, 0.12, 2.4, 8, 1, true).translate(0, 1.2, 0);
-  private geoTarjeta = new THREE.PlaneGeometry(0.75, 0.75);
+  private geoHalo = new THREE.CircleGeometry(0.45, 24).rotateX(-Math.PI / 2);
   private matCofre = new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.7 });
   private matHerraje = new THREE.MeshStandardMaterial({ color: 0xe0b23a, roughness: 0.35, metalness: 0.8, emissive: 0x6a4a00, emissiveIntensity: 0.6 });
 
@@ -63,18 +57,22 @@ export class VistaBotin {
         if (this.objetos.has(o.id)) continue;
         const g = new THREE.Group();
         const color = new THREE.Color(colorObjeto(o.obj));
-        const tarjeta = new THREE.Mesh(this.geoTarjeta, new THREE.MeshBasicMaterial({ map: textura(imagenObjeto(o.obj)), side: THREE.DoubleSide, toneMapped: false }));
-        tarjeta.position.y = 0.55;
-        const marco = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 0.85), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
-        marco.position.set(0, 0.55, -0.005);
-        tarjeta.add(marco); marco.position.set(0, 0, -0.01);
-        g.add(tarjeta);
+        // modelo 3D flotando y girando despacio, con un halo del color de su rareza en el suelo
+        const modelo = mallaObjeto(o.obj);
+        const giro = new THREE.Group();
+        giro.add(modelo);
+        if (o.obj.tipo === "arma") { modelo.position.z = 0.25; giro.position.y = 0.35; }
+        else giro.position.y = 0.12;
+        g.add(giro);
+        const halo = new THREE.Mesh(this.geoHalo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending }));
+        halo.position.y = 0.03;
+        g.add(halo);
         if (o.obj.tipo === "arma") {
-          const haz = new THREE.Mesh(this.geoHaz, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }));
+          const haz = new THREE.Mesh(this.geoHaz, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending }));
           g.add(haz);
         }
+        g.userData.giro = giro;
         g.position.set(o.x, o.y, o.z);
-        g.userData.tarjeta = tarjeta;
         this.objetos.set(o.id, g);
         this.grupo.add(g);
       }
@@ -84,11 +82,14 @@ export class VistaBotin {
         (g.userData.tapa as THREE.Object3D).rotation.x = c.abierto ? -1.9 : 0;
       }
     }
-    // las tarjetas miran a la cámara (solo giran en vertical) y flotan
+    // los objetos giran y flotan; los lejanos no se dibujan
     for (const g of this.objetos.values()) {
-      const t = g.userData.tarjeta as THREE.Object3D;
-      t.rotation.y = Math.atan2(camara.position.x - g.position.x, camara.position.z - g.position.z);
-      t.position.y = 0.6 + Math.sin(tiempo * 2 + g.position.x) * 0.06;
+      const cerca = Math.hypot(camara.position.x - g.position.x, camara.position.z - g.position.z) < 90;
+      g.visible = cerca;
+      if (!cerca) continue;
+      const giro = g.userData.giro as THREE.Object3D;
+      giro.rotation.y = tiempo * 0.8 + g.position.x;
+      giro.position.y = (giro.position.y > 0.2 ? 0.35 : 0.12) + Math.sin(tiempo * 2 + g.position.z) * 0.04;
     }
     this.matHerraje.emissiveIntensity = 0.5 + 0.3 * Math.sin(tiempo * 3);
   }

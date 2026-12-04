@@ -29,6 +29,7 @@ export interface DatosArma {
   municion: IdMunicion;
   velocidad: number;        // m/s del proyectil
   alcance: number;          // m: después el proyectil desaparece
+  estructura: number;       // multiplicador del daño a construcciones
   img: (rareza: number) => string;
 }
 
@@ -36,13 +37,13 @@ export const ARMAS: Record<IdArma, DatosArma> = {
   escopeta: {
     nombre: "Escopeta", dano: [9, 9.5, 10, 10.5, 11], cabeza: 1.8, perdigones: 10, cadencia: 1.1,
     cargador: [5, 5, 5, 6, 6], recarga: [5, 4.8, 4.6, 4.4, 4.2], dispersion: 0.075, dispersionPrimera: 0.075,
-    automatica: false, municion: "cartuchos", velocidad: 260, alcance: 60,
+    automatica: false, municion: "cartuchos", velocidad: 260, alcance: 60, estructura: 0.5,
     img: (r) => "escopeta_" + ["comun", "especial", "super_especial", "epica", "legendaria"][r],
   },
   fusil: {
     nombre: "Fusil de asalto", dano: [30, 31, 33, 35, 36], cabeza: 1.5, perdigones: 1, cadencia: 5.5,
     cargador: [30, 30, 30, 30, 30], recarga: [2.6, 2.5, 2.4, 2.3, 2.2], dispersion: 0.03, dispersionPrimera: 0,
-    automatica: true, municion: "mediana", velocidad: 380, alcance: 250,
+    automatica: true, municion: "mediana", velocidad: 380, alcance: 250, estructura: 1,
     img: (r) => "ar_" + RAREZAS[r].img,
   },
 };

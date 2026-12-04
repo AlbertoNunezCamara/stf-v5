@@ -12,12 +12,15 @@ export class Destruccion {
   /** Piezas rotas desde la última consulta (las recoge el render). */
   rotas: number[] = [];
   private guardadas: [number, Colisionador][] = [];
+  /** Construcciones dañadas y aún en pie: pieza golpeada (para situar la barra), vida y vida máxima. */
+  danadas = new Map<number, { pieza: number; vida: number; max: number }>();
 
   /** Vuelve a levantar todo lo roto (nueva partida). */
   reiniciar() {
     for (const [k, c] of this.guardadas) Object.assign(this.col.cols[k], c);
     this.guardadas.length = 0;
     this.vida.clear();
+    this.danadas.clear();
     this.rotas.length = 0;
   }
 
@@ -51,8 +54,10 @@ export class Destruccion {
         this.rotas.push(pi);
       }
       this.vida.set(k, Infinity);   // ya rota: no se vuelve a romper
+      this.danadas.delete(k);
       return 0;
     }
+    this.danadas.set(k, { pieza: i, vida: v, max: MATERIALES[mat].vida });
     return v;
   }
 

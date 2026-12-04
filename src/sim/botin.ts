@@ -123,7 +123,7 @@ export class Botin {
     const objs: Objeto[] = [arma, municionDe(arma)!, curaAlAzar(az), { tipo: "material", material: az.elegir<IdMaterial>(["madera", "madera", "piedra", "metal"]), cantidad: 30 }];
     const fx = -Math.sin(c.yaw), fz = -Math.cos(c.yaw);
     objs.forEach((o, i) => {
-      const lado = (i - 1.5) * 0.55;
+      const lado = (i - 1.5) * 0.9;
       this.soltar(o, c.x + fx * 1.1 + fz * lado, c.y, c.z + fz * 1.1 - fx * lado);
     });
     this.version++;

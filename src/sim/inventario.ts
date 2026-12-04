@@ -9,7 +9,7 @@ export const CASILLAS = 5;
 export interface OrdenArma { disparar: boolean; recargar: boolean; }
 
 /** Disparo que hay que crear (dirección lo pone quien dispara: cámara o bot). */
-export interface Disparo { perdigones: number; dano: number; cabeza: number; dispersion: number; velocidad: number; alcance: number; }
+export interface Disparo { perdigones: number; dano: number; cabeza: number; dispersion: number; velocidad: number; alcance: number; estructura: number; }
 
 export class Inventario {
   casillas: (Objeto | null)[] = new Array(CASILLAS).fill(null);
@@ -140,7 +140,7 @@ export class Inventario {
       return {
         perdigones: a.perdigones, dano: a.dano[o.rareza], cabeza: a.cabeza,
         dispersion: a.perdigones > 1 ? a.dispersion : primera ? a.dispersionPrimera : a.dispersion,
-        velocidad: a.velocidad, alcance: a.alcance,
+        velocidad: a.velocidad, alcance: a.alcance, estructura: a.estructura,
       };
     }
     return null;

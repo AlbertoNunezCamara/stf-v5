@@ -57,6 +57,29 @@ export class HudInventario {
     this.panel.style.display = "none";
   }
 
+  private barrasEstr: HTMLDivElement[] = [];
+
+  /** Barras de vida de las construcciones dañadas cercanas, sobre la pieza. */
+  estructuras(lista: { x: number; y: number; z: number; vida: number; max: number }[], camara: THREE.Camera, ancho: number, alto: number) {
+    while (this.barrasEstr.length < lista.length) {
+      const d = document.createElement("div");
+      d.className = "vida-estructura";
+      d.innerHTML = `<div class="ve-barra"><div class="ve-relleno"></div></div><span></span>`;
+      this.numeros.appendChild(d);
+      this.barrasEstr.push(d);
+    }
+    this.barrasEstr.forEach((el, i) => {
+      const e = lista[i];
+      if (!e) { el.style.display = "none"; return; }
+      this.v.set(e.x, e.y, e.z).project(camara);
+      if (this.v.z > 1 || Math.abs(this.v.x) > 1.1 || Math.abs(this.v.y) > 1.1) { el.style.display = "none"; return; }
+      el.style.display = "";
+      el.style.transform = `translate(${(this.v.x * 0.5 + 0.5) * ancho}px, ${(-this.v.y * 0.5 + 0.5) * alto}px) translate(-50%, -50%)`;
+      (el.firstElementChild!.firstElementChild as HTMLDivElement).style.width = (100 * e.vida / e.max).toFixed(1) + "%";
+      el.lastElementChild!.textContent = `${Math.ceil(e.vida)} / ${e.max}`;
+    });
+  }
+
   alternarPanel(): boolean {
     this.abierto = !this.abierto;
     this.panel.style.display = this.abierto ? "" : "none";
@@ -99,8 +122,7 @@ export class HudInventario {
       const nombre = o ? `<div class="nombre-obj" style="color:${colorObjeto(o)}">${nombreObjeto(o)}</div>` : `<div class="nombre-obj">Pico</div>`;
       this.barra.insertAdjacentHTML("afterbegin", nombre);
       const rec = (img: string, n: number) => `<div class="recurso"><img src="${rutaImagen(img)}"><b>${n}</b></div>`;
-      this.recursos.innerHTML = (["madera", "piedra", "metal"] as IdMaterial[]).map((m) => rec(MATERIALES[m].img, inv.materiales[m])).join("") +
-        (["cartuchos", "mediana"] as IdMunicion[]).map((m) => rec(MUNICIONES[m].img, inv.municion[m])).join("");
+      this.recursos.innerHTML = (["madera", "piedra", "metal"] as IdMaterial[]).map((m) => rec(MATERIALES[m].img, inv.materiales[m])).join("");
       if (this.abierto) {
         let p = `<h2>Inventario</h2><div class="fila">`;
         for (let i = 0; i < CASILLAS; i++) p += this.casillaHtml(inv.casillas[i], i, false, true);

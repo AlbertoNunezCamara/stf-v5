@@ -16,7 +16,7 @@ import { Tormenta } from "../sim/tormenta";
 import { MuroTormenta, AnilloZona } from "../render/tormenta";
 import { Transporte } from "../sim/transporte";
 import { crearDirigible, crearParacaidas } from "../render/transporte";
-import { Inventario } from "../sim/inventario";
+import { Inventario, Disparo } from "../sim/inventario";
 import { Botin, ObjetoSuelo } from "../sim/botin";
 import { Proyectiles, Impacto } from "../sim/proyectiles";
 import { Destruccion } from "../sim/destruccion";
@@ -141,7 +141,7 @@ export class Partida {
   private dirCamara(): THREE.Vector3 { return this.esc.camara.getWorldDirection(new THREE.Vector3()); }
 
   /** Dispara desde el jugador hacia el punto que hay bajo la mira. */
-  private disparar(d: { perdigones: number; dano: number; cabeza: number; dispersion: number; velocidad: number; alcance: number }) {
+  private disparar(d: Disparo) {
     const cam = this.esc.camara.position, dir = this.dirCamara(), j = this.jugador;
     const r = this.mundo.colision.rayo(cam.x, cam.y, cam.z, dir.x, dir.y, dir.z, 400);
     const objetivo = cam.clone().addScaledVector(dir, Math.max(r.t, 4));
@@ -152,7 +152,7 @@ export class Partida {
     for (let k = 0; k < d.perdigones; k++) {
       const a = this.az.rango(0, Math.PI * 2), m = d.dispersion * Math.sqrt(this.az.sig());
       const v = base.clone().addScaledVector(u, Math.cos(a) * m).addScaledVector(w, Math.sin(a) * m).normalize();
-      this.proy.disparar(j, ox, oy, oz, v.x, v.y, v.z, d.velocidad, d.alcance, d.dano, d.cabeza);
+      this.proy.disparar(j, ox, oy, oz, v.x, v.y, v.z, d.velocidad, d.alcance, d.dano, d.cabeza, d.estructura);
     }
     this.sonido.tocar(d.perdigones > 1 ? "escopeta" : "fusil");
   }
@@ -176,7 +176,7 @@ export class Partida {
     this.inv.recoger({ tipo: "material", material: mat, cantidad: n });
     this.sonido.tocar("pico");
     const p = cam.clone().addScaledVector(dir, r.t);
-    this.hudInv.numero(p.x, p.y, p.z, n, "cuerpo");
+    if (pieza >= 0) this.hudInv.numero(p.x, p.y, p.z, PICO.dano, "cuerpo");
   }
 
   /** Aplica los impactos del tick: daño a jugadores (sumando perdigones) y a piezas. */
@@ -328,7 +328,7 @@ export class Partida {
       // armas, pico y curaciones
       const disparar = enTierra && e.bloqueado && !this.libre && e.mantenida("disparar");
       const accion = this.inv.paso(DT, { disparar, recargar: enTierra && e.pulsada("recargar") && n === 0 }, this.jugador);
-      if (accion === "pico") this.golpePico();
+      if (accion === "pico") { this.golpePico(); this.modelo.golpear(); }
       else if (accion) this.disparar(accion);
       const dianas = this.dianas.filter((d) => d.p.vivo).map((d) => d.p);
       this.proy.paso(DT, this.mundo.colision, [this.jugador, ...dianas], this.impactos);
@@ -353,6 +353,7 @@ export class Partida {
     const pv = new THREE.Vector3(p.x, p.y, p.z);
     this.modelo.actualizar(this.jugador, pv, dt);
     this.modelo.raiz.visible = !this.aBordo;
+    this.modelo.sostener(enTierra ? (this.inv.actual ?? "pico") : null);
     // en caída libre el cuerpo va tumbado hacia delante; con el paracaídas, de pie y con la vela encima
     const j = this.jugador;
     this.modelo.raiz.rotation.x = j.aire === "caida" ? -1.25 : 0;
@@ -387,6 +388,13 @@ export class Partida {
     }
     this.esc.dibujar(cam);
     this.hudInv.actualizar(dt, cam, window.innerWidth, window.innerHeight);
+    // vida de las construcciones dañadas cercanas
+    const barras: { x: number; y: number; z: number; vida: number; max: number }[] = [];
+    for (const d of this.destruccion.danadas.values()) {
+      const pz = this.mundo.piezas[d.pieza];
+      if (Math.hypot(pz.x - j.pos.x, pz.y - j.pos.y, pz.z - j.pos.z) < 9) barras.push({ x: pz.x, y: pz.y, z: pz.z, vida: d.vida, max: d.max });
+    }
+    this.hudInv.estructuras(barras, cam, window.innerWidth, window.innerHeight);
 
     this.hud.actualizar(dt, this.jugador, this.libre, this.mundo, e.bloqueado || this.hudInv.abierto, this.esc.renderer.info.render);
     this.hud.partida(this.jugador, this.tormenta, this.tiempoPartida, cam.position.x, cam.position.z);

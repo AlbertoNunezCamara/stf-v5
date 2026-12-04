@@ -72,3 +72,6 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1720; f
 .marca-impacto.activa { animation: marca 0.25s ease-out; }
 .marca-impacto.cabeza { filter: sepia(1) saturate(6) hue-rotate(5deg); }
 @keyframes marca { from { opacity: 1; } to { opacity: 0; } }
+.vida-estructura { position: absolute; left: 0; top: 0; text-align: center; font-weight: 800; font-size: 13px; text-shadow: 0 1px 3px #000; }
+.ve-barra { width: 110px; height: 7px; border-radius: 4px; background: rgba(0, 0, 0, 0.5); border: 1px solid rgba(255, 255, 255, 0.5); overflow: hidden; margin-bottom: 2px; }
+.ve-relleno { height: 100%; background: #f2f2f2; }

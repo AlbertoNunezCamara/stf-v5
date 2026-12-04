@@ -2,6 +2,8 @@
 
 import * as THREE from "three";
 import { Personaje } from "../sim/personaje";
+import { Objeto } from "../data/objetos";
+import { mallaObjeto, claveObjeto } from "./objetos3d";
 
 export interface AspectoJugador { piel: number; camiseta: number; pantalon: number; botas: number; pelo: number; }
 
@@ -17,6 +19,11 @@ export class ModeloJugador {
   private yawSuave = 0;
   private inclinacion = 0;
   private agachadoSuave = 0;
+  /** Lo que lleva en la mano derecha (el modelo cuelga de la mano, con el cañón hacia delante cuando el brazo apunta). */
+  private mano = new THREE.Group();
+  private enMano: "arma" | "pico" | "cura" | null = null;
+  private claveMano = "";
+  private golpeT = 1;   // 0..1 animación del golpe de pico
 
   constructor(a: AspectoJugador = ASPECTO_POR_DEFECTO) {
     const mat = (c: number, r = 0.8) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
@@ -65,6 +72,7 @@ export class ModeloJugador {
       const inf = caps(0.055, 0.22, mPiel); inf.position.y = -0.14; codo.add(inf);
       const mano = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), mPiel); mano.position.y = -0.3; codo.add(mano);
       this.brazos.push({ hombro, codo });
+      if (s === 1) { this.mano.position.set(0, -0.3, 0); this.mano.rotation.x = -Math.PI / 2; codo.add(this.mano); }
     }
     // piernas
     for (const s of [-1, 1]) {
@@ -78,7 +86,38 @@ export class ModeloJugador {
     }
   }
 
+  /** Cambia el objeto de la mano (null = nada). */
+  sostener(o: Objeto | "pico" | null) {
+    const k = o === null ? "" : claveObjeto(o);
+    if (k === this.claveMano) return;
+    this.claveMano = k;
+    this.mano.clear();
+    this.enMano = o === null ? null : o === "pico" ? "pico" : o.tipo === "arma" ? "arma" : "cura";
+    if (o !== null) this.mano.add(mallaObjeto(o));
+  }
+
+  /** Empieza la animación de golpe con el pico. */
+  golpear() { this.golpeT = 0; }
+
+  /** Postura de los brazos según lo que se lleva en la mano. */
+  private poseMano(p: Personaje, dt: number) {
+    this.golpeT = Math.min(1, this.golpeT + dt / 0.4);
+    const [izq, der] = this.brazos;
+    if (this.enMano === "arma") {
+      const pitch = Math.max(-0.9, Math.min(0.9, p.pitch));
+      der.hombro.rotation.set(1.4 + pitch, 0, -0.1); der.codo.rotation.x = 0.1;
+      izq.hombro.rotation.set(1.5 + pitch, 0, 0.6); izq.codo.rotation.x = 0.35;
+    } else if (this.enMano === "pico") {
+      const t = this.golpeT;
+      const a = t >= 1 ? 0.55 : t < 0.35 ? 0.55 + 1.7 * (t / 0.35) : 2.25 - 2.0 * ((t - 0.35) / 0.65);
+      der.hombro.rotation.set(a, 0, -0.1); der.codo.rotation.x = 1.0;
+    } else if (this.enMano === "cura") {
+      der.hombro.rotation.set(0.8, 0, -0.15); der.codo.rotation.x = 1.1;
+    }
+  }
+
   actualizar(p: Personaje, pos: THREE.Vector3, dt: number) {
+    this.mano.visible = !p.nadando;
     this.raiz.position.copy(pos);
     // el cuerpo gira suavemente hacia la dirección de la cámara
     let d = p.yaw - this.yawSuave;
@@ -115,6 +154,7 @@ export class ModeloJugador {
     if (!p.enSuelo) {
       this.brazos.forEach((b, i) => { b.hombro.rotation.x = 0.5 + i * 0.3; b.hombro.rotation.z = (i ? -1 : 1) * 0.35; b.codo.rotation.x = 0.6; });
       this.piernas.forEach((l, i) => { l.cadera.rotation.x = 0.6 - i * 0.7; l.rodilla.rotation.x = -(0.9 - i * 0.4); });
+      this.poseMano(p, dt);
       return;
     }
     this.brazos.forEach((b, i) => {
@@ -129,5 +169,6 @@ export class ModeloJugador {
       const doblez = Math.max(0, -Math.sin(fase + (i ? Math.PI : 0) + 0.6)) * 1.2 * amp;
       l.rodilla.rotation.x = -(doblez + a * 1.6);
     });
+    this.poseMano(p, dt);
   }
 }
