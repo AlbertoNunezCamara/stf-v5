@@ -97,3 +97,13 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1720; f
 .mira2.escopeta .t.a { top: calc(-1 * var(--r) - 9px); } .mira2.escopeta .t.b { top: calc(var(--r) + 3px); }
 .mira2.escopeta .t.c, .mira2.escopeta .t.d { height: 2px; width: 6px; top: -1px; }
 .mira2.escopeta .t.c { left: calc(-1 * var(--r) - 9px); } .mira2.escopeta .t.d { left: calc(var(--r) + 3px); }
+/* construcción */
+.barra-obra { position: absolute; right: 24px; bottom: 150px; display: flex; gap: 6px; align-items: center; }
+.pieza-obra { position: relative; width: 54px; height: 54px; border-radius: 8px; background: rgba(15, 20, 30, 0.6); border: 2px solid rgba(255, 255, 255, 0.2); display: flex; align-items: center; justify-content: center; }
+.pieza-obra svg { width: 30px; height: 30px; fill: #9fd0ff; }
+.pieza-obra.sel { border-color: #fff; background: rgba(60, 120, 220, 0.6); transform: translateY(-6px); }
+.pieza-obra .tecla { position: absolute; left: 4px; top: 2px; font-size: 11px; font-weight: 700; }
+.material-obra { display: flex; flex-direction: column; align-items: center; margin-left: 8px; text-shadow: 0 1px 3px #000; }
+.material-obra img { width: 34px; height: 34px; object-fit: contain; }
+.material-obra small { font-size: 10px; opacity: 0.8; }
+.aviso-obra { position: absolute; left: 50%; top: 38%; transform: translateX(-50%); font-size: 20px; font-weight: 800; color: #ffd84a; text-shadow: 0 2px 4px #000; opacity: 0; transition: opacity 0.3s; }

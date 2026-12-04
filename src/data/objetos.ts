@@ -82,7 +82,7 @@ export const MATERIALES: Record<IdMaterial, { nombre: string; img: string; vida:
   piedra: { nombre: "Piedra", img: "piedra", vida: 300 },
   metal: { nombre: "Metal", img: "metal", vida: 450 },
 };
-export const MATERIAL_MAX = 999;
+export const MATERIAL_MAX = 500;
 
 /** Pico: daño a las piezas y materiales que da cada golpe. */
 export const PICO = { dano: 50, cadencia: 2, alcance: 2.6, materiales: [4, 8] as [number, number], danoJugador: 20 };

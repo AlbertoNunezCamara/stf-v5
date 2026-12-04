@@ -24,6 +24,9 @@ import { VistaBotin, VistaProyectiles, VistaRoturas } from "../render/botin";
 import { MallasPiezas } from "../render/piezas";
 import { MallasModelos } from "../render/modelos";
 import { HudInventario } from "../hud/inventarioHud";
+import { Construccion, vidaPieza, cajaHueco, PiezaC } from "../sim/construccion";
+import { VistaConstruccion, Fantasma, RejillaEdicion } from "../render/construccion";
+import { TipoPieza, COSTE, TURBO } from "../data/construccion";
 import { ocultarNatural, restaurarNaturales } from "../render/registroNatural";
 import { Sonidos } from "../hud/sonido";
 import { Azar } from "../core/mates";
@@ -67,11 +70,24 @@ export class Partida {
   private dianas: { p: Personaje; modelo: ModeloJugador; muerta: number; x: number; z: number }[] = [];
   private impactos: Impacto[] = [];
   private apuntando = false;
+  // construcción y edición
+  private obra: Construccion;
+  private vistaObra: VistaConstruccion;
+  private fantasma = new Fantasma();
+  private rejilla = new RejillaEdicion();
+  private modo: "armas" | "construir" | "editar" = "armas";
+  private modoPrevio: "armas" | "construir" = "armas";
+  private piezaSel: TipoPieza = "muro";
+  private materialSel: IdMaterial = "madera";
+  private tTurbo = 0;
+  private editando: { pieza: PiezaC; marcas: number; camino: number[]; arrastre: boolean | null; ultima: number } | null = null;
   private fov = 75;
 
   constructor(private mundo: Mundo, private esc: Escena, private agua: Agua, private entrada: Entrada, private hud: Hud,
     mallas: { piezas: MallasPiezas; modelos: MallasModelos }) {
     this.destruccion = new Destruccion(mundo.piezas, mundo.colision);
+    this.obra = new Construccion(mundo.colision);
+    this.vistaObra = new VistaConstruccion(this.obra);
     this.roturas = new VistaRoturas(mallas.piezas, mallas.modelos);
     const delante = () => ({ x: this.jugador.pos.x - Math.sin(this.jugador.yaw) * 1.2, y: this.jugador.pos.y, z: this.jugador.pos.z - Math.cos(this.jugador.yaw) * 1.2 });
     this.hudInv = new HudInventario(document.getElementById("hud")!, () => this.inv, {
@@ -95,7 +111,8 @@ export class Partida {
     const ter = mundo.datos.terreno;
     // el anillo sigue el terreno y el agua
     this.anillo = new AnilloZona((x, z) => Math.max(ter.altura(x, z), ter.nivelAgua(x, z), 0));
-    esc.escena.add(this.muro.malla, this.anillo.malla, this.dirigible, this.paracaidas, this.vistaProy.malla);
+    esc.escena.add(this.muro.malla, this.anillo.malla, this.dirigible, this.paracaidas, this.vistaProy.malla,
+      this.vistaObra.grupo, this.fantasma.malla, this.rejilla.grupo);
     // dianas de práctica junto al centro de cada spot
     for (const sp of j.spots) {
       const x = sp.x + 4, z = sp.z - 3;
@@ -125,6 +142,9 @@ export class Partida {
     this.inv = new Inventario();
     this.proy.lista.length = 0;
     this.destruccion.reiniciar();
+    if (this.editando) this.salirEdicion(false);
+    this.modo = "armas";
+    this.obra.vaciar();
     this.roturas.restaurar();
     restaurarNaturales();
     if (this.vistaBotin) this.esc.escena.remove(this.vistaBotin.grupo);
@@ -139,6 +159,87 @@ export class Partida {
     const y = col.superficie(d.x, d.z, this.mundo.datos.terreno.altura(d.x, d.z) + 1.5);
     d.p.pos.x = d.p.prev.x = d.x; d.p.pos.z = d.p.prev.z = d.z; d.p.pos.y = d.p.prev.y = y;
     d.p.vida = DIANA.vida; d.p.escudo = DIANA.escudo; d.muerta = 0;
+  }
+
+  /** Colocar piezas (turbo build con el clic mantenido) y marcar casillas al editar. Se llama una vez por frame. */
+  private construirYEditar(enTierra: boolean, dt: number) {
+    const e = this.entrada, j = this.jugador;
+    this.tTurbo -= dt;
+    if (!enTierra && this.modo !== "armas") { if (this.editando) this.salirEdicion(false); this.modo = "armas"; }
+    // fantasma y colocación
+    if (this.modo === "construir") {
+      const mats = this.inv.materiales;
+      if (mats[this.materialSel] < COSTE) {
+        const otro = (["madera", "piedra", "metal"] as IdMaterial[]).find((m) => mats[m] >= COSTE);
+        if (otro) this.materialSel = otro;
+      }
+      const h = this.obra.objetivo(this.piezaSel, j.pos.x, j.pos.y, j.pos.z, this.camTP.yaw, this.camTP.pitch);
+      const hayMat = mats[this.materialSel] >= COSTE;
+      const valido = hayMat && this.obra.puedeColocar(h);
+      this.fantasma.mostrar(h, valido);
+      if (e.bloqueado && e.mantenida("disparar") && this.tTurbo <= 0) {
+        if (valido && this.obra.colocar(h, this.materialSel, 0)) {
+          mats[this.materialSel] -= COSTE;
+          this.sonido.tocar("recargar");
+          this.tTurbo = TURBO.intervalo;
+        } else if (e.pulsada("disparar") && !hayMat) this.hudInv.aviso("No tienes materiales");
+      }
+    } else this.fantasma.mostrar(null, false);
+    // edición
+    const ed = this.editando;
+    if (this.modo === "editar" && ed) {
+      if (!this.obra.piezas.has(ed.pieza.id)) { this.salirEdicion(false); return; }
+      const celda = this.rejilla.apuntada(this.esc.camara);
+      const esRampa = ed.pieza.hueco.tipo === "rampa";
+      if (e.bloqueado && e.mantenida("disparar") && celda >= 0) {
+        if (esRampa) { if (!ed.camino.includes(celda)) ed.camino.push(celda); }
+        else if (e.pulsada("disparar") || ed.arrastre === null) {
+          ed.arrastre = !(ed.marcas & (1 << celda));
+          ed.marcas = ed.arrastre ? ed.marcas | (1 << celda) : ed.marcas & ~(1 << celda);
+        } else if (celda !== ed.ultima) ed.marcas = ed.arrastre ? ed.marcas | (1 << celda) : ed.marcas & ~(1 << celda);
+        ed.ultima = celda;
+      }
+      if (!e.mantenida("disparar")) ed.arrastre = null;
+      if (e.pulsada("recargar")) {
+        // dejarla entera
+        this.obra.editar(ed.pieza.id, esRampa ? [] : 0);
+        this.salirEdicion(false);
+        return;
+      }
+      this.rejilla.pintar((c) => (esRampa ? ed.camino.includes(c) : !!(ed.marcas & (1 << c))), celda);
+    }
+  }
+
+  /** Entra a editar la pieza propia que hay bajo la mira. */
+  private entrarEdicion() {
+    const cam = this.esc.camara.position, dir = this.dirCamara(), j = this.jugador;
+    const distCam = cam.distanceTo(new THREE.Vector3(j.pos.x, j.pos.y + j.alturaOjos, j.pos.z));
+    const r = this.mundo.colision.rayo(cam.x, cam.y, cam.z, dir.x, dir.y, dir.z, distCam + 6);
+    const id = r.col >= 0 ? Construccion.idDeColisionador(this.mundo.colision.cols[r.col].pieza) : -1;
+    const p = id >= 0 ? this.obra.piezas.get(id) : undefined;
+    if (!p) { this.hudInv.aviso(r.col >= 0 && this.mundo.colision.cols[r.col].pieza >= 0 ? "Solo puedes editar tus construcciones" : "Apunta a una de tus construcciones"); return; }
+    if (p.dueno !== 0) { this.hudInv.aviso("Solo puedes editar tus construcciones o las de tu equipo"); return; }
+    this.modoPrevio = this.modo === "construir" ? "construir" : "armas";
+    this.modo = "editar";
+    this.editando = { pieza: p, marcas: Array.isArray(p.edicion) ? 0 : p.edicion, camino: [], arrastre: null, ultima: -1 };
+    this.rejilla.abrir(p.hueco);
+  }
+
+  /** Sale de la edición; si aplicar, guarda lo marcado (si es una edición válida). */
+  private salirEdicion(aplicar: boolean) {
+    const ed = this.editando;
+    if (ed && aplicar) {
+      const esRampa = ed.pieza.hueco.tipo === "rampa";
+      const nueva = esRampa ? ed.camino : ed.marcas;
+      const cambia = esRampa ? ed.camino.length > 0 : ed.marcas !== ed.pieza.edicion;
+      if (cambia) {
+        const err = this.obra.editar(ed.pieza.id, nueva);
+        if (err) this.hudInv.aviso(err);
+      }
+    }
+    this.editando = null;
+    this.rejilla.cerrar();
+    if (this.modo === "editar") this.modo = this.modoPrevio;
   }
 
   /** Dirección de la cámara (hacia donde apunta la mira). */
@@ -170,6 +271,8 @@ export class Partida {
     if (r.col < 0) return;
     let mat: IdMaterial | null = this.mundo.naturales.get(r.col) ?? null;
     const pieza = this.mundo.colision.cols[r.col].pieza;
+    const idObra = Construccion.idDeColisionador(pieza);
+    if (idObra >= 0) { this.obra.danar(idObra, PICO.dano); this.sonido.tocar("pico"); return; }
     if (mat === "madera" || mat === "piedra") {
       if (this.destruccion.danarNatural(r.col, mat, PICO.dano) === 0) this.sonido.tocar("rotura");
     }
@@ -199,6 +302,8 @@ export class Partida {
         const pieza = this.mundo.colision.cols[im.col].pieza;
         const nat = this.mundo.naturales.get(im.col);
         if (nat && this.destruccion.danarNatural(im.col, nat, im.dano) === 0) this.sonido.tocar("rotura", Math.hypot(im.x - this.jugador.pos.x, im.z - this.jugador.pos.z));
+        const idObra = Construccion.idDeColisionador(pieza);
+        if (idObra >= 0) this.obra.danar(idObra, im.dano);
         if (pieza >= 0 && this.destruccion.danar(pieza, im.dano) === 0) this.sonido.tocar("rotura", Math.hypot(im.x - this.jugador.pos.x, im.z - this.jugador.pos.z));
       }
     }
@@ -275,6 +380,26 @@ export class Partida {
     if (e.pulsada("inventario")) e.capturar(!this.hudInv.alternarPanel());
     const enTierra = !this.aBordo && this.jugador.aire === "no" && this.jugador.vivo;
     if (enTierra) {
+      // cambiar a armas sale de construir (y aplica la edición en curso)
+      const aArmas = e.pulsada("pico") || e.pulsada("siguiente") || e.pulsada("anterior") ||
+        (["casilla1", "casilla2", "casilla3", "casilla4", "casilla5"] as const).some((a) => e.pulsada(a));
+      if (aArmas && this.modo !== "armas") {
+        if (this.editando) this.salirEdicion(true);
+        this.modo = "armas";
+      }
+      for (const t of ["muro", "suelo", "rampa", "cono"] as const) if (e.pulsada(t)) {
+        if (this.editando) this.salirEdicion(true);
+        this.modo = "construir";
+        this.piezaSel = t;
+      }
+      if (e.pulsada("editar")) {
+        if (this.editando) this.salirEdicion(true);
+        else this.entrarEdicion();
+      }
+      if (this.modo === "construir" && e.pulsada("apuntar")) {
+        const orden: IdMaterial[] = ["madera", "piedra", "metal"];
+        this.materialSel = orden[(orden.indexOf(this.materialSel) + 1) % 3];
+      }
       if (e.pulsada("pico")) this.inv.seleccionar(-1);
       (["casilla1", "casilla2", "casilla3", "casilla4", "casilla5"] as const).forEach((a, i) => { if (e.pulsada(a)) this.inv.seleccionar(i); });
       if (e.pulsada("siguiente") || e.pulsada("anterior")) {
@@ -310,7 +435,7 @@ export class Partida {
       this.mando.yaw = this.jugador.yaw;
     } else {
       const enMano = this.inv.actual;
-      this.apuntando = enTierra && e.bloqueado && enMano?.tipo === "arma" && this.inv.recargando === 0 && e.mantenida("apuntar");
+      this.apuntando = enTierra && this.modo === "armas" && e.bloqueado && enMano?.tipo === "arma" && this.inv.recargando === 0 && e.mantenida("apuntar");
       const sens = this.fov / 75;   // al apuntar con zoom, el ratón gira menos
       this.camTP.girar(mx * sens, my * sens);
       this.mando = {
@@ -339,8 +464,9 @@ export class Partida {
         }
       } else this.jugador.paso(this.mando, this.mundo.colision, DT);
       // armas, pico y curaciones
-      const disparar = enTierra && e.bloqueado && !this.libre && e.mantenida("disparar");
-      const accion = this.inv.paso(DT, { disparar, recargar: enTierra && e.pulsada("recargar") && n === 0, apuntar: this.apuntando, moviendo: this.jugador.velocidadHorizontal > 1 || !this.jugador.enSuelo }, this.jugador);
+      const disparar = enTierra && this.modo === "armas" && e.bloqueado && !this.libre && e.mantenida("disparar");
+      this.obra.paso(DT);
+      const accion = this.inv.paso(DT, { disparar, recargar: enTierra && this.modo === "armas" && e.pulsada("recargar") && n === 0, apuntar: this.apuntando, moviendo: this.jugador.velocidadHorizontal > 1 || !this.jugador.enSuelo }, this.jugador);
       if (accion === "pico") { this.golpePico(); this.modelo.golpear(); }
       else if (accion) this.disparar(accion);
       const dianas = this.dianas.filter((d) => d.p.vivo).map((d) => d.p);
@@ -366,7 +492,7 @@ export class Partida {
     const pv = new THREE.Vector3(p.x, p.y, p.z);
     this.modelo.actualizar(this.jugador, pv, dt);
     this.modelo.raiz.visible = !this.aBordo;
-    this.modelo.sostener(enTierra ? (this.inv.actual ?? "pico") : null);
+    this.modelo.sostener(enTierra && this.modo === "armas" ? (this.inv.actual ?? "pico") : null);
     // en caída libre el cuerpo va tumbado hacia delante; con el paracaídas, de pie y con la vela encima
     const j = this.jugador;
     this.modelo.raiz.rotation.x = j.aire === "caida" ? -1.25 : 0;
@@ -388,7 +514,8 @@ export class Partida {
     const fovObj = this.apuntando && manoAhora?.tipo === "arma" ? ARMAS[manoAhora.arma].zoom : 75;
     this.fov += (fovObj - this.fov) * Math.min(1, dt * 14);
     if (Math.abs(cam.fov - this.fov) > 0.01) { cam.fov = this.fov; cam.updateProjectionMatrix(); }
-    const tipoMira = this.libre || !enTierra ? "nada" : !manoAhora ? "pico" : manoAhora.tipo === "arma" ? manoAhora.arma : "cura";
+    const tipoMira = this.libre || !enTierra ? "nada" : this.modo !== "armas" ? "cura" : !manoAhora ? "pico" : manoAhora.tipo === "arma" ? manoAhora.arma : "cura";
+    this.construirYEditar(enTierra, dt);
     this.hudInv.mira(tipoMira, tipoMira === "escopeta" || tipoMira === "fusil" ? this.inv.dispersion() : 0, this.fov, window.innerHeight, dt);
     if (this.libre) this.camLibre.colocar(cam);
     else this.camTP.colocar(cam, this.aBordo ? new THREE.Vector3(b.x, b.y - 2, b.z) : pv, this.jugador.alturaOjos, this.mundo.colision, dt);
@@ -414,6 +541,15 @@ export class Partida {
     const barras: { x: number; y: number; z: number; vida: number; max: number }[] = [];
     for (const d of this.destruccion.danadas.values())
       if (Math.hypot(d.x - j.pos.x, d.y - j.pos.y, d.z - j.pos.z) < 9) barras.push(d);
+    // y de las construcciones de los jugadores (también mientras se construyen)
+    for (const p of this.obra.piezas.values()) {
+      if (p.progreso >= 1 && p.dano <= 0) continue;
+      const c = cajaHueco(p.hueco), x = (c[0] + c[3]) / 2, y = (c[1] + c[4]) / 2, z = (c[2] + c[5]) / 2;
+      if (Math.hypot(x - j.pos.x, y - j.pos.y, z - j.pos.z) < 9) barras.push({ x, y, z, vida: Math.max(0, vidaPieza(p)), max: p.vidaMax });
+    }
+    if (this.obra.rotas.length) { for (const r of this.obra.rotas) this.sonido.tocar("rotura", Math.hypot(r.x - j.pos.x, r.z - j.pos.z)); this.obra.rotas.length = 0; }
+    this.vistaObra.actualizar();
+    this.hudInv.obra(this.modo === "construir" ? this.piezaSel : this.modo === "editar" ? "editar" : null, this.materialSel, dt);
     this.hudInv.estructuras(barras, cam, window.innerWidth, window.innerHeight);
 
     this.hud.actualizar(dt, this.jugador, this.libre, this.mundo, e.bloqueado || this.hudInv.abierto, this.esc.renderer.info.render);

@@ -55,6 +55,26 @@ export class MundoColision {
     c.y0 = c.y1 = -1e6; c.hx = c.hz = 0;
   }
 
+  /** Añade un colisionador ya armado (construcciones de los jugadores). Devuelve su índice. */
+  agregarColisionador(col: Colisionador): number {
+    const idx = this.cols.length;
+    this.agregar(col);
+    if (this.sello.length < this.cols.length) this.sello = new Uint32Array(this.cols.length * 2);
+    return idx;
+  }
+
+  /** Quita del todo un colisionador de su celda (las construcciones rotas o editadas). */
+  quitar(k: number) {
+    const col = this.cols[k];
+    const r = Math.hypot(col.hx, col.hz) + 0.01;
+    const i0 = this.ci(col.cx - r), i1 = this.ci(col.cx + r), j0 = this.ci(col.cz - r), j1 = this.ci(col.cz + r);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const l = this.celdas[j * this.nc + i], p = l.indexOf(k);
+      if (p >= 0) l.splice(p, 1);
+    }
+    this.desactivar(k);
+  }
+
   agregarCilindro(x: number, z: number, r: number, y0: number, y1: number): number {
     const idx = this.cols.length;
     this.agregar({ tipo: TipoCol.Cilindro, cx: x, cz: z, c: 1, s: 0, hx: r, hz: r, y0, y1, grosor: 0, pieza: -1 });
@@ -94,11 +114,12 @@ export class MundoColision {
     return col.y0 + (col.y1 - col.y0) * ((lz + col.hz) / (2 * col.hz));
   }
 
-  /** Superficie más alta en (x, z) que esté por debajo de yMax. Incluye el terreno. */
-  superficie(x: number, z: number, yMax: number): number {
+  /** Superficie más alta en (x, z) que esté por debajo de yMax. Incluye el terreno. soloMapa: sin las construcciones de los jugadores. */
+  superficie(x: number, z: number, yMax: number, soloMapa = false): number {
     let h = this.terreno.altura(x, z);
     for (const k of this.consultar(x, z, x, z)) {
       const col = this.cols[k];
+      if (soloMapa && col.pieza <= -10) continue;
       let top = -Infinity;
       if (col.tipo === TipoCol.Cilindro) {
         if (Math.hypot(x - col.cx, z - col.cz) <= col.hx) top = col.y1;

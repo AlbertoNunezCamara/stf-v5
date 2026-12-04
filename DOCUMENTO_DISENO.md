@@ -418,9 +418,9 @@ escalón máximo 0,55 m · pendiente máxima ≈ 49° · altura de piso 4 m · e
 - [x] Sonidos básicos
 
 ### Hito 3: Construcción y edición
-- [ ] Muro, suelo, rampa y cono en rejilla, 3 materiales, turbo build
-- [ ] Edición completa según la sección 8, con su validación
-- [ ] Vida de las piezas, destrucción, piezas sin apoyo que se caen
+- [x] Muro, suelo, rampa y cono en rejilla, 3 materiales, turbo build
+- [x] Edición completa según la sección 8, con su validación
+- [x] Vida de las piezas, destrucción, piezas sin apoyo que se caen
 
 ### Hito 4: Bots básicos
 - [ ] Percepción (vista y oído)
@@ -487,3 +487,4 @@ escalón máximo 0,55 m · pendiente máxima ≈ 49° · altura de piso 4 m · e
 | 2026-12-04 | Las balas salen sobre la línea de la mira (desde el punto de esa línea a la altura del jugador), así que van justo al centro de la mira. Los sprites, haces, anillos, balas y objetos en la mano no entran en la oclusión ambiental (quitaba un cuadrado oscuro alrededor de cada objeto) |
 | 2026-12-04 | Rarezas de las curaciones: vendaje común; mini escudo y botiquín especial; salpicón saludable y escudo grande super especial (color de casilla y anillo en el suelo). Fuera el nombre del objeto en la mano bajo los materiales |
 | 2026-12-04 | En la mano, modelos 3D propios (`src/render/modelosMano.ts`) basados en las imágenes: fusil negro con asa y cargador curvo (común, especial, super especial) y fusil color arena con raíl y culata plegable (épico; legendario más dorado); escopeta de corredera con madera (común a super especial) y escopeta táctica con guardamanos de nervios y culata esqueleto (épica; legendaria con cuerpo dorado). Una franja del color de la rareza en el cajón. Curaciones: rollo de venda, maletín botiquín, frasco con corcho (mini escudo), tarro con tapa (escudo grande) y pack de 4 latas (salpicón). En el suelo siguen los sprites |
+| 2026-12-04 | Construcción (Hito 3): Q muro, Z suelo, C rampa, V cono; clic coloca (mantenido = turbo build, una pieza cada 0,06 s como mínimo); clic derecho cambia de material mientras se construye (si no quedan 10 del elegido pasa a otro). Coste 10 por pieza y máximo 500 de cada material. Vida y tiempo hasta completarse: madera 150 / 4 s, piedra 300 / 9 s, metal 500 / 15 s; al colocarla empieza con el 10 % y sube mientras se construye. Rejilla de 5 × 4 m, la del mapa. Los muros suben de nivel si dejan como mucho 1,2 m de hueco debajo (en cuestas no quedan medio enterrados); suelos, rampas y conos van al nivel de los pies. Una pieza necesita suelo, el mapa u otra pieza con la que comparta un borde (tocarse por una esquina no vale); al romper una, las que se quedan sin apoyo caen en cadena. G entra a editar la pieza propia apuntada (solo las tuyas o de tu equipo) y G confirma; clic marca casillas (arrastrar marca varias; en rampas se arrastra en el sentido en que sube), R la deja entera. Ediciones de muro con validación (puertas, ventanas, arcos curvos, medios arcos, triángulos diagonales…), suelo (no se puede quitar entero), cono (esquinas levantadas, no todas) y rampa (media, en L, en U, girada). Para dejar Ctrl a agacharse, la cámara libre pasa a F8 |

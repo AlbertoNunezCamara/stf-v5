@@ -34,6 +34,8 @@ export class HudInventario {
     this.marca = div("marca-impacto");
     this.miraEl = div("mira2", `<i class="t a"></i><i class="t b"></i><i class="t c"></i><i class="t d"></i><i class="aro"></i><i class="punto"></i>`);
     this.barra = div("barra-inv");
+    this.barraObra = div("barra-obra");
+    this.avisoEl = div("aviso-obra");
     this.recursos = div("recursos");
     this.uso = div("uso", `<div class="uso-barra"><div class="uso-relleno"></div></div><span></span>`);
     this.usoRelleno = this.uso.querySelector(".uso-relleno")!;
@@ -59,6 +61,37 @@ export class HudInventario {
   }
 
   private barrasEstr: HTMLDivElement[] = [];
+  private barraObra: HTMLDivElement;
+  private avisoEl: HTMLDivElement;
+  private tAviso = 0;
+  private firmaObra = "";
+
+  /** Mensaje breve en el centro (ediciones no válidas, sin materiales...). */
+  aviso(texto: string) { this.avisoEl.textContent = texto; this.tAviso = 1.8; }
+
+  /** Barra de construcción: las 4 piezas con su tecla y el material elegido. modo: null = no se está construyendo. */
+  obra(modo: "muro" | "suelo" | "rampa" | "cono" | "editar" | null, material: IdMaterial, dt: number) {
+    this.tAviso -= dt;
+    this.avisoEl.style.opacity = this.tAviso > 0 ? "1" : "0";
+    const firma = modo + material + JSON.stringify(this.inv().materiales);
+    if (firma === this.firmaObra) return;
+    this.firmaObra = firma;
+    this.barraObra.style.display = modo ? "" : "none";
+    this.barra.style.opacity = modo ? "0.45" : "1";
+    if (!modo) return;
+    const ICONO: Record<string, string> = {
+      muro: `<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/></svg>`,
+      suelo: `<svg viewBox="0 0 24 24"><path d="M2 15 L12 10 L22 15 L12 20 Z"/></svg>`,
+      rampa: `<svg viewBox="0 0 24 24"><path d="M3 20 L21 6 L21 20 Z"/></svg>`,
+      cono: `<svg viewBox="0 0 24 24"><path d="M3 18 L12 5 L21 18 Z"/></svg>`,
+    };
+    const teclas: Record<string, string> = { muro: "Q", suelo: "Z", rampa: "C", cono: "V" };
+    let h = "";
+    for (const t of ["muro", "suelo", "rampa", "cono"]) h += `<div class="pieza-obra${modo === t ? " sel" : ""}"><span class="tecla">${teclas[t]}</span>${ICONO[t]}</div>`;
+    const n = this.inv().materiales[material];
+    h += `<div class="material-obra"><img src="${rutaImagen(MATERIALES[material].img)}"><b>${n}</b><small>${modo === "editar" ? "Editando" : "Clic dcho.: material"}</small></div>`;
+    this.barraObra.innerHTML = h;
+  }
   private miraEl: HTMLDivElement;
   private radioSuave = 10;
 
