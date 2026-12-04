@@ -125,6 +125,19 @@ function poligonosMuro(quitadas: number): number[][][] {
   return casillasMuro(quitadas).map(rectPoli);
 }
 
+/** Altura de la superficie de un cono en (u, v) de su celda: 4 triángulos del centro a cada lado. */
+function alturaCono(esquinas: number[], centro: number, u: number, v: number): number {
+  const du = u - W / 2, dv = v - W / 2;
+  // lado del triángulo: sus dos esquinas (índice qx + 2·qz)
+  const [qa, qb] = Math.abs(dv) >= Math.abs(du) ? (dv < 0 ? [0, 1] : [2, 3]) : (du < 0 ? [0, 2] : [1, 3]);
+  const P = (q: number) => [(q & 1) * W, (q >> 1) * W];
+  const [ax, az] = P(qa), [bx, bz] = P(qb), cx = W / 2, cz = W / 2;
+  const det = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+  const la = ((bz - cz) * (u - cx) + (cx - bx) * (v - cz)) / det;
+  const lb = ((cz - az) * (u - cx) + (ax - cx) * (v - cz)) / det;
+  return la * esquinas[qa] + lb * esquinas[qb] + (1 - la - lb) * centro;
+}
+
 /** Formas visuales y sólidos de una pieza. */
 export function formasPieza(h: Hueco, e: Edicion): { visual: Primitiva[]; solidos: Primitiva[] } {
   const y = baseY(h.k), x0 = h.i * W, z0 = h.j * W, g = R.grosor;
@@ -177,12 +190,16 @@ export function formasPieza(h: Hueco, e: Edicion): { visual: Primitiva[]; solido
     const diagonal = n === 2 && (subidas === 0b1001 || subidas === 0b0110);
     const centro = n === 0 ? H / 2 : diagonal ? 0 : H / 2;
     visual.push({ t: "cono", x0, z0, y, esquinas, centro });
-    // sólidos: si es un plano inclinado, una rampa; si no, una losa en la base y un bloque bajo en el centro
+    // sólidos: si es un plano inclinado, una rampa; si no, columnas (8 × 8) hasta la superficie del cono,
+    // así no se puede atravesar y se puede subir por las caras suaves
     const lados: Record<number, number> = { 0b0011: 2, 0b1100: 0, 0b0101: 3, 0b1010: 1 };
     if (n === 2 && lados[subidas] !== undefined) solidos.push({ t: "rampa", cx: x0 + W / 2, cz: z0 + W / 2, hx: W / 2, hz: W / 2, yaw: lados[subidas] * Math.PI / 2, yBajo: y, yAlto: y + H });
     else {
-      solidos.push({ t: "caja", x0, x1: x0 + W, z0, z1: z0 + W, y0: y - 0.05, y1: y + 0.3 });
-      if (centro > 0.5) solidos.push({ t: "caja", x0: x0 + W * 0.3, x1: x0 + W * 0.7, z0: z0 + W * 0.3, z1: z0 + W * 0.7, y0: y, y1: y + centro * 0.7 });
+      const N = 8, d = W / N;
+      for (let a = 0; a < N; a++) for (let b = 0; b < N; b++) {
+        const alto = Math.max(0.3, alturaCono(esquinas, centro, (a + 0.5) * d, (b + 0.5) * d));
+        solidos.push({ t: "caja", x0: x0 + a * d, x1: x0 + (a + 1) * d, z0: z0 + b * d, z1: z0 + (b + 1) * d, y0: y - 0.05, y1: y + alto });
+      }
     }
   }
   return { visual, solidos };
@@ -308,6 +325,16 @@ export class Construccion {
     const err = validarEdicion(p.hueco.tipo, e);
     if (err) return err;
     p.edicion = Array.isArray(e) ? [...e] : e;
+    if (p.hueco.tipo === "rampa") {
+      // la rampa se queda con la orientación de la edición: al reeditarla (o dejarla entera) parte de ahí
+      const c = e as number[];
+      const seguido = c.every((q, i) => i === 0 || adyacentes(c[i - 1], q));
+      if (c.length === 4 && !seguido) {
+        const dx = (c[3] & 1) - (c[0] & 1), dz = (c[3] >> 1) - (c[0] >> 1);
+        p.hueco = { ...p.hueco, dir: Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 1 : 3) : (dz > 0 ? 0 : 2) };
+        p.edicion = [];
+      } else if (c.length >= 2) p.hueco = { ...p.hueco, dir: dirEntre(c[c.length - 2], c[c.length - 1]) };
+    }
     p.version++;
     this.ponerSolidos(p);
     this.version++;
