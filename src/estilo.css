@@ -109,3 +109,9 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1720; f
 .aviso-obra { position: absolute; left: 50%; top: 38%; transform: translateX(-50%); font-size: 20px; font-weight: 800; color: #ffd84a; text-shadow: 0 2px 4px #000; opacity: 0; transition: opacity 0.3s; }
 .boton-editar { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border-radius: 6px; background: rgba(15, 20, 30, 0.7); border: 1px solid rgba(255, 255, 255, 0.35); font-size: 14px; font-weight: 700; pointer-events: none; white-space: nowrap; }
 .boton-editar .tecla { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 4px; background: #fff; color: #111; font-size: 13px; }
+.feed-elim { position: absolute; left: 50%; bottom: 210px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: none; }
+.feed-elim .elim { background: rgba(10, 14, 22, 0.6); padding: 3px 12px; border-radius: 4px; font-size: 14px; text-shadow: 0 1px 2px #000; animation: elimEntra 0.25s ease-out; }
+.feed-elim .elim.mia { background: rgba(200, 60, 40, 0.7); }
+.feed-elim .elim b { color: #ffd84a; }
+@keyframes elimEntra { from { opacity: 0; transform: translateY(8px); } }
+.info-tormenta .vivos { margin-top: 4px; font-weight: 700; }

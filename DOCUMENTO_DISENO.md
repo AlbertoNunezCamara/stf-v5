@@ -3,8 +3,8 @@
 Simulador de esports de battle royale con construcción. Proyecto nuevo desde cero (no reutiliza STF V1–V4).
 Este documento es la referencia del proyecto: cada decisión tomada se apunta aquí y cada hito se marca al terminar.
 
-- **Estado actual:** Hito 1 terminado (mundo y movimiento). En curso: Hito 2 (ciclo de partida).
-- **Última actualización:** 2026-12-03
+- **Estado actual:** Hitos 1 a 4 terminados (mundo, ciclo de partida, construcción y bots básicos). Siguiente: Hito 5 (bots avanzados).
+- **Última actualización:** 2026-12-04
 
 ---
 
@@ -12,7 +12,7 @@ Este documento es la referencia del proyecto: cada decisión tomada se apunta aq
 
 - Partidas de **20 jugadores**, en **solos** o **dúos**, en un mapa pequeño y fijo hecho a mano.
 - Tres formas de jugar:
-  - **Modo jugador:** juegas tú en tercera persona contra 15 bots.
+  - **Modo jugador:** juegas tú en tercera persona contra 19 bots (20 jugadores).
   - **Modo coach:** ves la partida en 3D como espectador y das órdenes a tu jugador o dúo; el tiempo se puede acelerar.
   - **Simulación rápida:** los torneos se simulan sin gráficos y solo se muestran los resultados.
 - **Prioridad número uno:** bots realistas que jueguen como profesionales (construyen, editan, rotan, gestionan el surge) y que cometan errores según su nivel. El juego tiene que ser difícil.
@@ -423,10 +423,10 @@ escalón máximo 0,55 m · pendiente máxima ≈ 49° · altura de piso 4 m · e
 - [x] Vida de las piezas, destrucción, piezas sin apoyo que se caen
 
 ### Hito 4: Bots básicos
-- [ ] Percepción (vista y oído)
-- [ ] Caída, loteo, rotación con la tormenta
-- [ ] Combate con apuntado humano según stats
-- [ ] Construcción defensiva y rampas
+- [x] Percepción (vista y oído)
+- [x] Caída, loteo, rotación con la tormenta
+- [x] Combate con apuntado humano según stats
+- [x] Construcción defensiva y rampas
 
 ### Hito 5: Bots avanzados
 - [ ] Peleas de construcción, piece control, ediciones para disparar
@@ -489,3 +489,5 @@ escalón máximo 0,55 m · pendiente máxima ≈ 49° · altura de piso 4 m · e
 | 2026-12-04 | En la mano, modelos 3D propios (`src/render/modelosMano.ts`) basados en las imágenes: fusil negro con asa y cargador curvo (común, especial, super especial) y fusil color arena con raíl y culata plegable (épico; legendario más dorado); escopeta de corredera con madera (común a super especial) y escopeta táctica con guardamanos de nervios y culata esqueleto (épica; legendaria con cuerpo dorado). Una franja del color de la rareza en el cajón. Curaciones: rollo de venda, maletín botiquín, frasco con corcho (mini escudo), tarro con tapa (escudo grande) y pack de 4 latas (salpicón). En el suelo siguen los sprites |
 | 2026-12-04 | Construcción (Hito 3): Q muro, Z suelo, C rampa, V cono; clic coloca (mantenido = turbo build, una pieza cada 0,06 s como mínimo); clic derecho cambia de material mientras se construye (si no quedan 10 del elegido pasa a otro). Coste 10 por pieza y máximo 500 de cada material. Vida y tiempo hasta completarse: madera 150 / 4 s, piedra 300 / 9 s, metal 500 / 15 s; al colocarla empieza con el 10 % y sube mientras se construye. Rejilla de 5 × 4 m, la del mapa. Los muros suben de nivel si dejan como mucho 1,2 m de hueco debajo (en cuestas no quedan medio enterrados); suelos, rampas y conos van al nivel de los pies. Una pieza necesita suelo, el mapa u otra pieza con la que comparta un borde (tocarse por una esquina no vale); al romper una, las que se quedan sin apoyo caen en cadena. G entra a editar la pieza propia apuntada (solo las tuyas o de tu equipo) y G confirma; clic marca casillas (arrastrar marca varias; en rampas se arrastra en el sentido en que sube), R la deja entera. Ediciones de muro con validación (puertas, ventanas, arcos curvos, medios arcos, triángulos diagonales…), suelo (no se puede quitar entero), cono (esquinas levantadas, no todas) y rampa (media, en L, en U, girada). Para dejar Ctrl a agacharse, la cámara libre pasa a F8 |
 | 2026-12-04 | Al apuntar a una construcción propia a menos de 8 m, la pieza se ilumina y sale encima el botón "G Editar" (así se sabe cuál se va a editar). Al editar un cono o una rampa la pieza se ve transparente y la rejilla de 4 casillas queda en el suelo de su celda; la rejilla se ve siempre (no la tapan la pieza ni el terreno). Huecos para ver a través: la madera tiene rendijas entre tablas (muchas, de unos 15 cm); la piedra, alguna junta abierta entre bloques (pocas, de unos 12 cm); el metal, ninguna. Los huecos son solo visuales: las balas no pasan por ellos |
+| 2026-12-04 | Conos editados sólidos: su colisión son 8 × 8 columnas hasta la superficie del cono (con dos esquinas de un lado sigue siendo una rampa). La rampa se queda con la orientación de su última edición: al reeditarla o dejarla entera (R) parte de esa dirección |
+| 2026-12-04 | Bots básicos (Hito 4, `src/ai/bot.ts`): el modo jugador son 20 jugadores, tú y 19 bots con nombres y stats propios (`src/data/bots.ts`). Cada bot produce lo mismo que el teclado y el ratón (un Mando y órdenes) y usa las mismas reglas que el humano. **Percepción:** ven hasta 120 m en un cono de unos 150° (o a menos de 7 m aunque estén detrás) si hay línea de visión al pecho o a la cabeza; oyen disparos (90 m), construcciones (45 m), pico (30 m) y pasos (20 m corriendo, 10 m andando) con la posición aproximada, y saben de dónde les llega el daño; lo recuerdan 5 s. **Caída:** eligen un spot cerca de la ruta (más peso los grandes y menos cuantos más van ya a ese spot), saltan cuando el destino está a tiro y aterrizan en un sitio abierto a la altura de un cofre. **Loteo:** cofres y objetos útiles cercanos (arma de un tipo que no tienen o de más rareza, curas, munición y materiales); rompen techos y suelos con el pico para llegar a otro piso, pican lo que les tapa el paso y rodean si se atascan. **Farmeo** de árboles y rocas con menos de 150 materiales. **Rotación:** van a la zona siguiente con más margen cuanto mejor rotan. **Combate:** solo buscan pelea a menos de 45 m o si les disparan; escopeta a menos de 11 m y fusil más lejos; tiempo de reacción (0,75–0,18 s según toma de decisiones), giro (3,5–11 rad/s) y error de apuntado (0,075–0,014 rad) según Aim, con fallos grandes según Consistencia; adelantan el movimiento del rival, se mueven de lado y saltan. **Construcción:** muro y rampa hacia quien les dispara y rampas para subir hacia un rival más alto. **Curación** cuando no hay peligro en 2,5 s. Al eliminar a alguien suelta todo lo que lleva; aviso de eliminaciones abajo en el centro, jugadores vivos y tus eliminaciones bajo la tormenta, y puesto final o victoria. Quitadas las dianas de práctica. Una partida de prueba duró 3:40 (con el surge y las personalidades del Hito 5 debería alargarse) |
