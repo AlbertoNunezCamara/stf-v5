@@ -7,6 +7,7 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { Azar } from "../core/mates";
 import { DatosMapa } from "../world/datosMapa";
 import { aplicarViento } from "./vegetacion";
+import { registrarNatural } from "./registroNatural";
 
 const RUTA = import.meta.env.BASE_URL + "modelos/naturaleza/";
 
@@ -76,6 +77,7 @@ export async function cargarNaturaleza(datos: DatosMapa): Promise<THREE.Group> {
       s.setScalar(o.esc);
       im.setMatrixAt(i, m4.compose(p, q, s).multiply(pz.local));
       im.setColorAt(i, c.setScalar(tintes[i]));
+      registrarNatural(o.x, o.z, im, i);
     });
     im.castShadow = sombra;
     im.receiveShadow = true;

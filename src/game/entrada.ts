@@ -5,7 +5,7 @@ export type Accion =
   | "adelante" | "atras" | "izquierda" | "derecha" | "saltar" | "agachar" | "sprint"
   | "camaraLibre" | "subir" | "bajar" | "teletransporte" | "depuracion" | "reiniciar"
   | "disparar" | "recargar" | "interactuar" | "pico" | "casilla1" | "casilla2" | "casilla3" | "casilla4" | "casilla5"
-  | "siguiente" | "anterior" | "inventario";
+  | "siguiente" | "anterior" | "inventario" | "apuntar";
 
 /** Códigos: los de KeyboardEvent.code, "Raton0".."Raton4" y "RuedaArriba" / "RuedaAbajo". */
 export const CONTROLES_POR_DEFECTO: Record<Accion, string[]> = {
@@ -30,6 +30,7 @@ export const CONTROLES_POR_DEFECTO: Record<Accion, string[]> = {
   siguiente: ["RuedaAbajo"],
   anterior: ["RuedaArriba"],
   inventario: ["Tab", "KeyI"],
+  apuntar: ["Raton2"],
 };
 
 export const NOMBRE_ACCION: Record<Accion, string> = {
@@ -38,7 +39,7 @@ export const NOMBRE_ACCION: Record<Accion, string> = {
   teletransporte: "Ir al siguiente spot (pruebas)", depuracion: "Datos de depuración", reiniciar: "Reiniciar partida (pruebas)",
   disparar: "Disparar / golpear", recargar: "Recargar", interactuar: "Recoger / abrir cofre", pico: "Pico",
   casilla1: "Casilla 1", casilla2: "Casilla 2", casilla3: "Casilla 3", casilla4: "Casilla 4", casilla5: "Casilla 5",
-  siguiente: "Casilla siguiente", anterior: "Casilla anterior", inventario: "Inventario",
+  siguiente: "Casilla siguiente", anterior: "Casilla anterior", inventario: "Inventario", apuntar: "Apuntar",
 };
 
 const CLAVE_GUARDADO = "stf5_controles";

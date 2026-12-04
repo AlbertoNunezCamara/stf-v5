@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { Azar } from "../core/mates";
 import { DatosMapa } from "../world/datosMapa";
+import { registrarNatural } from "./registroNatural";
 
 const az = new Azar(77);
 
@@ -111,6 +112,7 @@ export function crearVegetacion(datos: DatosMapa): THREE.Group {
       s.setScalar(o.esc);
       im.setMatrixAt(i, m4.compose(p, q, s));
       im.setColorAt(i, c.setScalar(1 + azr.rango(-tinte, tinte)));
+      registrarNatural(o.x, o.z, im, i);
     });
     im.castShadow = sombra;
     im.receiveShadow = true;

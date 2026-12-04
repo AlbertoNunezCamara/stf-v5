@@ -4,7 +4,9 @@
 
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { Objeto, RAREZAS } from "../data/objetos";
+import { Objeto, imagenObjeto } from "../data/objetos";
+import recortes from "../../public/img/objetos/recorte/recorte.json";
+
 
 function parte(g: THREE.BufferGeometry, color: number | THREE.Color): THREE.BufferGeometry {
   g = g.index ? g.toNonIndexed() : g;
@@ -19,42 +21,8 @@ function parte(g: THREE.BufferGeometry, color: number | THREE.Color): THREE.Buff
 
 const caja = (sx: number, sy: number, sz: number, x: number, y: number, z: number, c: number | THREE.Color, rx = 0) =>
   parte(new THREE.BoxGeometry(sx, sy, sz).rotateX(rx).translate(x, y, z), c);
-const tubo = (r: number, largo: number, x: number, y: number, z: number, c: number | THREE.Color, lados = 10) =>
-  parte(new THREE.CylinderGeometry(r, r, largo, lados).rotateX(Math.PI / 2).translate(x, y, z), c);
 
-const NEGRO = 0x26282c, GRIS = 0x4a4e55, METAL = 0x8a9099;
-
-function fusil(r: number): THREE.BufferGeometry {
-  const acento = new THREE.Color(RAREZAS[r].color);
-  const cuerpo = new THREE.Color(0x5a5f52).lerp(acento, 0.35);
-  return mergeGeometries([
-    caja(0.08, 0.11, 0.42, 0, 0.06, -0.12, cuerpo),               // cajón
-    caja(0.085, 0.04, 0.3, 0, 0.13, -0.14, NEGRO),                // riel superior
-    caja(0.07, 0.08, 0.24, 0, 0.05, -0.44, GRIS),                 // guardamanos
-    tubo(0.016, 0.3, 0, 0.07, -0.68, METAL, 8),                   // cañón
-    tubo(0.024, 0.05, 0, 0.07, -0.84, NEGRO, 8),                  // bocacha
-    caja(0.05, 0.17, 0.08, 0, -0.06, -0.2, NEGRO, -0.25),         // cargador
-    caja(0.045, 0.12, 0.05, 0, -0.04, 0.02, NEGRO, 0.3),          // empuñadura
-    caja(0.06, 0.1, 0.24, 0, 0.04, 0.2, cuerpo),                  // culata
-    caja(0.065, 0.13, 0.03, 0, 0.03, 0.33, NEGRO),
-    tubo(0.026, 0.14, 0, 0.19, -0.12, NEGRO, 10),                 // mira
-    caja(0.086, 0.03, 0.12, 0, 0.06, -0.12, acento),              // franja de rareza
-  ])!;
-}
-
-function escopeta(r: number): THREE.BufferGeometry {
-  const acento = new THREE.Color(RAREZAS[r].color);
-  const madera = new THREE.Color(0x7a4a26).lerp(acento, 0.2);
-  return mergeGeometries([
-    caja(0.075, 0.1, 0.3, 0, 0.06, -0.08, GRIS),                  // cajón
-    tubo(0.022, 0.55, 0, 0.09, -0.5, METAL, 10),                  // cañón
-    tubo(0.018, 0.45, 0, 0.045, -0.45, NEGRO, 8),                 // depósito
-    caja(0.075, 0.07, 0.17, 0, 0.045, -0.42, madera),             // corredera
-    caja(0.05, 0.12, 0.06, 0, -0.03, 0.04, madera, 0.35),         // empuñadura
-    caja(0.065, 0.1, 0.3, 0, 0.02, 0.24, madera, 0.12),           // culata
-    caja(0.076, 0.025, 0.1, 0, 0.115, -0.1, acento),              // franja de rareza
-  ])!;
-}
+const GRIS = 0x4a4e55, METAL = 0x8a9099;
 
 function pico(): THREE.BufferGeometry {
   return mergeGeometries([
@@ -66,51 +34,89 @@ function pico(): THREE.BufferGeometry {
   ])!;
 }
 
-function frasco(r: number, alto: number, color: number): THREE.BufferGeometry {
-  return mergeGeometries([
-    parte(new THREE.SphereGeometry(r, 12, 8).scale(1, alto, 1).translate(0, r * alto, 0), color),
-    parte(new THREE.CylinderGeometry(r * 0.35, r * 0.4, r * 0.6, 8).translate(0, r * alto * 2 + r * 0.2, 0), 0xdde6ee),
-    parte(new THREE.CylinderGeometry(r * 0.42, r * 0.42, r * 0.25, 8).translate(0, r * alto * 2 + r * 0.55, 0), 0x2a5fa8),
-  ])!;
+// ---- Objetos con la imagen recortada (igual en el inventario, en el suelo y en la mano) ----
+// La imagen sin fondo (tools/recortar_objetos.py) se monta en varias capas muy juntas: de frente es la imagen
+// tal cual y al girar tiene grosor. Las armas se enderezan con el ángulo de su eje largo.
+
+
+interface InfoRecorte { ancho: number; alto: number; angulo: number; }
+const RECORTES = recortes as Record<string, InfoRecorte>;
+
+/** Tamaño real (m) del lado largo del objeto y grosor. */
+function medidas(o: Objeto): { largo: number; grosor: number } {
+  switch (o.tipo) {
+    case "arma": return { largo: o.arma === "fusil" ? 0.95 : 1.0, grosor: 0.06 };
+    case "cura": return { largo: { vendaje: 0.38, botiquin: 0.5, miniEscudo: 0.32, escudoGrande: 0.45, salpicon: 0.42 }[o.cura], grosor: 0.12 };
+    case "municion": return { largo: 0.4, grosor: 0.1 };
+    case "material": return { largo: 0.65, grosor: 0.14 };
+  }
 }
 
-function geometriaObjeto(o: Objeto): THREE.BufferGeometry {
-  switch (o.tipo) {
-    case "arma": return o.arma === "fusil" ? fusil(o.rareza) : escopeta(o.rareza);
-    case "cura":
-      switch (o.cura) {
-        case "vendaje": return mergeGeometries([
-          parte(new THREE.CylinderGeometry(0.07, 0.07, 0.1, 14).translate(0, 0.07, 0), 0xf2efe6),
-          parte(new THREE.CylinderGeometry(0.072, 0.072, 0.025, 14).translate(0, 0.07, 0), 0xd8c39a),
-          caja(0.1, 0.004, 0.12, 0.05, 0.002, -0.08, 0xf2efe6),
-        ])!;
-        case "botiquin": return mergeGeometries([
-          caja(0.34, 0.2, 0.22, 0, 0.1, 0, 0xf4f4f4),
-          caja(0.2, 0.06, 0.03, 0, 0.12, -0.115, 0xd63a3a), caja(0.06, 0.14, 0.03, 0, 0.12, -0.115, 0xd63a3a),
-          caja(0.12, 0.03, 0.04, 0, 0.215, 0, GRIS),
-        ])!;
-        case "miniEscudo": return frasco(0.06, 1.1, 0x3d9bff);
-        case "escudoGrande": return frasco(0.1, 1.25, 0x2a7bff);
-        case "salpicon": return frasco(0.08, 0.9, 0x4fd16a);
-      }
-      break;
-    case "municion": {
-      const c = o.municion === "cartuchos" ? 0xb8402e : 0x5c6b3a;
-      const partes = [caja(0.24, 0.12, 0.16, 0, 0.06, 0, c), caja(0.245, 0.03, 0.165, 0, 0.1, 0, NEGRO)];
-      for (let i = 0; i < 3; i++) partes.push(parte(new THREE.CylinderGeometry(0.014, 0.014, 0.07, 6).translate(-0.06 + i * 0.06, 0.15, 0), o.municion === "cartuchos" ? 0xd94f3a : 0xc9a33a));
-      return mergeGeometries(partes)!;
+function nombreImagen(o: Objeto): string {
+  const url = imagenObjeto(o);
+  return url.slice(url.lastIndexOf("/") + 1, url.lastIndexOf("."));
+}
+
+const texCargador = new THREE.TextureLoader();
+const matsTarjeta = new Map<string, THREE.MeshStandardMaterial[]>();
+const geoPlano = new THREE.PlaneGeometry(1, 1);
+const CAPAS = 6;
+
+function materialesTarjeta(nombre: string): THREE.MeshStandardMaterial[] {
+  let m = matsTarjeta.get(nombre);
+  if (!m) {
+    const tex = texCargador.load(import.meta.env.BASE_URL + "img/objetos/recorte/" + nombre + ".png");
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    m = [];
+    for (let i = 0; i < CAPAS; i++) {
+      const borde = i === 0 || i === CAPAS - 1;
+      m.push(new THREE.MeshStandardMaterial({
+        map: tex, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.6, metalness: 0,
+        color: borde ? 0xffffff : 0x6a6a6a, emissive: borde ? 0xffffff : 0x000000, emissiveMap: borde ? tex : null, emissiveIntensity: 0.35,
+      }));
     }
-    case "material": {
-      const partes: THREE.BufferGeometry[] = [];
-      for (let i = 0; i < 3; i++) {
-        if (o.material === "madera") partes.push(caja(0.5, 0.05, 0.12, 0, 0.03 + i * 0.05, -0.13 + i * 0.13, i % 2 ? 0x9a6a3a : 0x87592d));
-        else if (o.material === "piedra") partes.push(parte(new THREE.DodecahedronGeometry(0.11).translate(-0.12 + i * 0.12, 0.1, i === 1 ? 0.06 : -0.04), 0x8b8b88));
-        else partes.push(caja(0.42, 0.02, 0.3, 0, 0.012 + i * 0.022, 0, i === 1 ? 0xa4abb3 : 0x7c838b));
-      }
-      return mergeGeometries(partes)!;
-    }
+    matsTarjeta.set(nombre, m);
   }
-  return pico();
+  return m;
+}
+
+/**
+ * Objeto como imagen con grosor. Armas: cañón hacia −z, arriba +y, empuñadura cerca del origen.
+ * El resto: de pie, centrado en x/z y apoyado en y = 0.
+ */
+function tarjeta(o: Objeto): THREE.Group {
+  const nombre = nombreImagen(o);
+  const info = RECORTES[nombre] ?? { ancho: 1, alto: 1, angulo: 0 };
+  const { largo, grosor } = medidas(o);
+  const g = new THREE.Group();
+  const capa = new THREE.Group();
+  const esArma = o.tipo === "arma";
+  // tamaño de la imagen: las armas van en diagonal, el largo real es su proyección sobre el eje
+  const ang = esArma ? info.angulo : 0;
+  const ext = esArma ? Math.abs(info.ancho * Math.cos(ang)) + Math.abs(info.alto * Math.sin(ang)) : Math.max(info.ancho, info.alto);
+  const k = largo / (ext * (esArma ? 0.82 : 1));
+  const w = info.ancho * k, h = info.alto * k;
+  const mats = materialesTarjeta(nombre);
+  for (let i = 0; i < CAPAS; i++) {
+    const m = new THREE.Mesh(geoPlano, mats[i]);
+    m.scale.set(w, h, 1);
+    m.position.z = (i / (CAPAS - 1) - 0.5) * grosor;
+    m.castShadow = i === 0;
+    capa.add(m);
+  }
+  if (esArma) {
+    capa.rotation.z = -ang;                 // cañón horizontal hacia +x
+    const giro = new THREE.Group();
+    giro.add(capa);
+    giro.rotation.y = Math.PI / 2;          // +x → −z
+    capa.position.x = largo * 0.18;         // la empuñadura queda cerca del origen
+    g.add(giro);
+  } else {
+    capa.position.y = h / 2;
+    g.add(capa);
+  }
+  return g;
 }
 
 const cache = new Map<string, THREE.BufferGeometry>();
@@ -121,11 +127,12 @@ function clave(o: Objeto | "pico"): string {
   return o.tipo === "arma" ? o.arma + o.rareza : o.tipo === "cura" ? o.cura : o.tipo === "municion" ? "m" + o.municion : "mat" + o.material;
 }
 
-/** Malla del objeto (geometría compartida). */
-export function mallaObjeto(o: Objeto | "pico"): THREE.Mesh {
+/** Objeto 3D: el pico es un modelo; lo demás, su imagen con grosor. */
+export function mallaObjeto(o: Objeto | "pico"): THREE.Object3D {
+  if (o !== "pico") return tarjeta(o);
   const k = clave(o);
   let g = cache.get(k);
-  if (!g) { g = o === "pico" ? pico() : geometriaObjeto(o); g.computeVertexNormals(); cache.set(k, g); }
+  if (!g) { g = pico(); g.computeVertexNormals(); cache.set(k, g); }
   const m = new THREE.Mesh(g, material);
   m.castShadow = true;
   return m;

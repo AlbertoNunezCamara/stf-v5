@@ -2,12 +2,14 @@
 // Cada función recibe un marco local: origen en el suelo, +z local = frente del objeto.
 
 import { Estilo, Pieza } from "./piezas";
-import { Obra } from "./rejilla";
+import { Obra, nuevoGrupo } from "./rejilla";
 import { Azar } from "../core/mates";
 
 /** Marco local: posición, altura del suelo y giro. Las alturas (ly) son de la base de cada pieza. */
 export class Local {
   readonly c: number; readonly s: number;
+  /** Todas las piezas puestas con este marco forman un objeto: se rompen juntas. */
+  readonly grupo = nuevoGrupo();
   constructor(readonly o: Obra, readonly x: number, readonly y: number, readonly z: number, readonly yaw = 0) {
     this.c = Math.cos(yaw); this.s = Math.sin(yaw);
   }
@@ -15,34 +17,34 @@ export class Local {
   pz(lx: number, lz: number) { return this.z - lx * this.s + lz * this.c; }
   /** Caja con base en ly. */
   caja(estilo: Estilo, lx: number, ly: number, lz: number, sx: number, sy: number, sz: number, extra: Partial<Pieza> = {}, yaw = 0) {
-    return this.o.caja(estilo, this.px(lx, lz), this.y + ly + sy / 2, this.pz(lx, lz), sx, sy, sz, this.yaw + yaw, extra);
+    return this.o.caja(estilo, this.px(lx, lz), this.y + ly + sy / 2, this.pz(lx, lz), sx, sy, sz, this.yaw + yaw, { grupo: this.grupo, ...extra });
   }
   cil(estilo: Estilo, lx: number, ly: number, lz: number, d: number, h: number, extra: Partial<Pieza> = {}) {
-    return this.o.add({ forma: "cilindro", estilo, x: this.px(lx, lz), y: this.y + ly, z: this.pz(lx, lz), sx: d, sy: h, sz: d, yaw: this.yaw, ...extra });
+    return this.o.add({ grupo: this.grupo, forma: "cilindro", estilo, x: this.px(lx, lz), y: this.y + ly, z: this.pz(lx, lz), sx: d, sy: h, sz: d, yaw: this.yaw, ...extra });
   }
   cono(estilo: Estilo, lx: number, ly: number, lz: number, d: number, h: number, extra: Partial<Pieza> = {}) {
-    return this.o.add({ forma: "cono", estilo, x: this.px(lx, lz), y: this.y + ly, z: this.pz(lx, lz), sx: d, sy: h, sz: d, yaw: this.yaw, ...extra });
+    return this.o.add({ grupo: this.grupo, forma: "cono", estilo, x: this.px(lx, lz), y: this.y + ly, z: this.pz(lx, lz), sx: d, sy: h, sz: d, yaw: this.yaw, ...extra });
   }
   prisma(estilo: Estilo, lx: number, ly: number, lz: number, ancho: number, alto: number, largo: number, extra: Partial<Pieza> = {}, yaw = 0) {
-    return this.o.add({ forma: "prisma", estilo, x: this.px(lx, lz), y: this.y + ly, z: this.pz(lx, lz), sx: ancho, sy: alto, sz: largo, yaw: this.yaw + yaw, ...extra });
+    return this.o.add({ grupo: this.grupo, forma: "prisma", estilo, x: this.px(lx, lz), y: this.y + ly, z: this.pz(lx, lz), sx: ancho, sy: alto, sz: largo, yaw: this.yaw + yaw, ...extra });
   }
   /** Viga recta entre dos puntos locales (sección g × g). Solo visual salvo que se pida. */
   viga(estilo: Estilo, a: number[], bb: number[], g: number, extra: Partial<Pieza> = {}) {
     const ax = this.px(a[0], a[2]), az = this.pz(a[0], a[2]), bx = this.px(bb[0], bb[2]), bz = this.pz(bb[0], bb[2]);
     const dx = bx - ax, dy = bb[1] - a[1], dz = bz - az;
     const hd = Math.hypot(dx, dz), L = Math.hypot(hd, dy);
-    return this.o.add({
+    return this.o.add({ grupo: this.grupo,
       forma: "caja", estilo, x: (ax + bx) / 2, y: this.y + (a[1] + bb[1]) / 2, z: (az + bz) / 2, sx: g, sy: g, sz: L,
       yaw: hd > 1e-4 ? Math.atan2(dx, dz) : this.yaw, pitch: -Math.atan2(dy, hd), solido: false, ...extra,
     });
   }
   /** Cilindro tumbado a lo largo de x local (ruedas, tuberías, troncos). Solo visual. */
   cilX(estilo: Estilo, lx: number, ly: number, lz: number, d: number, largo: number, extra: Partial<Pieza> = {}) {
-    return this.o.add({ forma: "cilindro", estilo, x: this.px(lx - largo / 2, lz), y: this.y + ly, z: this.pz(lx - largo / 2, lz), sx: d, sy: largo, sz: d, yaw: this.yaw + Math.PI / 2, pitch: Math.PI / 2, solido: false, ...extra });
+    return this.o.add({ grupo: this.grupo, forma: "cilindro", estilo, x: this.px(lx - largo / 2, lz), y: this.y + ly, z: this.pz(lx - largo / 2, lz), sx: d, sy: largo, sz: d, yaw: this.yaw + Math.PI / 2, pitch: Math.PI / 2, solido: false, ...extra });
   }
   /** Cilindro tumbado a lo largo de z local. Solo visual. */
   cilZ(estilo: Estilo, lx: number, ly: number, lz: number, d: number, largo: number, extra: Partial<Pieza> = {}) {
-    return this.o.add({ forma: "cilindro", estilo, x: this.px(lx, lz - largo / 2), y: this.y + ly, z: this.pz(lx, lz - largo / 2), sx: d, sy: largo, sz: d, yaw: this.yaw, pitch: Math.PI / 2, solido: false, ...extra });
+    return this.o.add({ grupo: this.grupo, forma: "cilindro", estilo, x: this.px(lx, lz - largo / 2), y: this.y + ly, z: this.pz(lx, lz - largo / 2), sx: d, sy: largo, sz: d, yaw: this.yaw, pitch: Math.PI / 2, solido: false, ...extra });
   }
 }
 

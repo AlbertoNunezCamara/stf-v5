@@ -1,0 +1,122 @@
+{
+ "ar_comun": {
+  "ancho": 380,
+  "alto": 384,
+  "angulo": 0.8332,
+  "largo": 1.274
+ },
+ "ar_epico": {
+  "ancho": 384,
+  "alto": 364,
+  "angulo": 0.838,
+  "largo": 1.218
+ },
+ "ar_especial": {
+  "ancho": 374,
+  "alto": 384,
+  "angulo": 0.8237,
+  "largo": 1.31
+ },
+ "ar_legendario": {
+  "ancho": 384,
+  "alto": 363,
+  "angulo": 0.8285,
+  "largo": 1.236
+ },
+ "ar_super_especial": {
+  "ancho": 375,
+  "alto": 384,
+  "angulo": 0.8234,
+  "largo": 1.314
+ },
+ "botiquin": {
+  "ancho": 384,
+  "alto": 257,
+  "angulo": -3.0667,
+  "largo": 1.064
+ },
+ "cartuchos": {
+  "ancho": 219,
+  "alto": 239,
+  "angulo": 1.4656,
+  "largo": 0.899
+ },
+ "escopeta_comun": {
+  "ancho": 364,
+  "alto": 384,
+  "angulo": 0.7954,
+  "largo": 1.372
+ },
+ "escopeta_epica": {
+  "ancho": 349,
+  "alto": 384,
+  "angulo": 0.8153,
+  "largo": 1.334
+ },
+ "escopeta_especial": {
+  "ancho": 363,
+  "alto": 384,
+  "angulo": 0.7957,
+  "largo": 1.372
+ },
+ "escopeta_legendaria": {
+  "ancho": 349,
+  "alto": 384,
+  "angulo": 0.8151,
+  "largo": 1.334
+ },
+ "escopeta_super_especial": {
+  "ancho": 363,
+  "alto": 384,
+  "angulo": 0.7962,
+  "largo": 1.377
+ },
+ "escudo_grande": {
+  "ancho": 375,
+  "alto": 384,
+  "angulo": 1.3005,
+  "largo": 0.959
+ },
+ "madera": {
+  "ancho": 381,
+  "alto": 384,
+  "angulo": 0.8107,
+  "largo": 1.111
+ },
+ "metal": {
+  "ancho": 311,
+  "alto": 384,
+  "angulo": 1.1588,
+  "largo": 1.078
+ },
+ "mini_escudo": {
+  "ancho": 214,
+  "alto": 384,
+  "angulo": 1.8197,
+  "largo": 1.043
+ },
+ "municion_mediana": {
+  "ancho": 154,
+  "alto": 237,
+  "angulo": 0.9396,
+  "largo": 0.979
+ },
+ "piedra": {
+  "ancho": 372,
+  "alto": 384,
+  "angulo": 0.8399,
+  "largo": 1.146
+ },
+ "salpicon_saludable": {
+  "ancho": 384,
+  "alto": 324,
+  "angulo": 2.8456,
+  "largo": 0.972
+ },
+ "vendaje": {
+  "ancho": 375,
+  "alto": 379,
+  "angulo": 0.8349,
+  "largo": 1.279
+ }
+}

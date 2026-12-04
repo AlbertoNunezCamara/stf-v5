@@ -47,7 +47,7 @@ export class Hud {
     this.indic = div("indicacion");
     this.muerte = div("muerte", "<b>Has sido eliminado</b><span>Pulsa <b>P</b> para jugar otra vez</span>");
     this.ayuda = div("ayuda", "<b>WASD</b> moverse · <b>Shift</b> sprint · <b>Espacio</b> saltar · <b>Ctrl / C</b> agacharse<br>" +
-      "<b>Clic</b> disparar / pico · <b>R</b> recargar · <b>E</b> recoger / abrir cofre · <b>F</b> pico · <b>1-5</b> o rueda casillas · <b>Tab</b> inventario<br>" +
+      "<b>Clic</b> disparar / pico · <b>Clic derecho</b> apuntar · <b>R</b> recargar · <b>E</b> recoger / abrir cofre · <b>F</b> pico · <b>1-5</b> o rueda casillas · <b>Tab</b> inventario<br>" +
       "<b>V</b> cámara libre (Espacio/Ctrl sube/baja) · <b>T</b> ir al siguiente spot · <b>P</b> reiniciar · <b>F3</b> datos · <b>Esc</b> soltar ratón");
   }
 
@@ -101,7 +101,7 @@ export class Hud {
     this.fps += (1 / Math.max(dt, 1e-4) - this.fps) * 0.05;
     this.aviso.style.display = bloqueado ? "none" : "";
     this.ayuda.style.display = bloqueado ? "none" : "";   // los controles se ven solo con el juego en pausa
-    this.mira.style.display = libre ? "none" : "";
+    this.mira.style.display = "none";   // la mira la dibuja el HUD del inventario según el objeto
 
     // zona: spot más cercano dentro de su radio
     const j = mundo.datos.json;

@@ -24,9 +24,10 @@ import { VistaBotin, VistaProyectiles, VistaRoturas } from "../render/botin";
 import { MallasPiezas } from "../render/piezas";
 import { MallasModelos } from "../render/modelos";
 import { HudInventario } from "../hud/inventarioHud";
+import { ocultarNatural, restaurarNaturales } from "../render/registroNatural";
 import { Sonidos } from "../hud/sonido";
 import { Azar } from "../core/mates";
-import { PICO, nombreObjeto, IdMaterial } from "../data/objetos";
+import { PICO, nombreObjeto, IdMaterial, MATERIALES, rutaImagen, ARMAS } from "../data/objetos";
 
 /** Dianas de práctica (una por spot) para probar armas y números de daño hasta que lleguen los bots. */
 const DIANA = { vida: 100, escudo: 50, reaparece: 4 };
@@ -65,6 +66,8 @@ export class Partida {
   private az = new Azar(12345);
   private dianas: { p: Personaje; modelo: ModeloJugador; muerta: number; x: number; z: number }[] = [];
   private impactos: Impacto[] = [];
+  private apuntando = false;
+  private fov = 75;
 
   constructor(private mundo: Mundo, private esc: Escena, private agua: Agua, private entrada: Entrada, private hud: Hud,
     mallas: { piezas: MallasPiezas; modelos: MallasModelos }) {
@@ -123,6 +126,7 @@ export class Partida {
     this.proy.lista.length = 0;
     this.destruccion.reiniciar();
     this.roturas.restaurar();
+    restaurarNaturales();
     if (this.vistaBotin) this.esc.escena.remove(this.vistaBotin.grupo);
     this.botin = new Botin(this.mundo.colision, this.mundo.datos.json.spots, semilla);
     this.vistaBotin = new VistaBotin(this.botin);
@@ -165,6 +169,9 @@ export class Partida {
     if (r.col < 0) return;
     let mat: IdMaterial | null = this.mundo.naturales.get(r.col) ?? null;
     const pieza = this.mundo.colision.cols[r.col].pieza;
+    if (mat === "madera" || mat === "piedra") {
+      if (this.destruccion.danarNatural(r.col, mat, PICO.dano) === 0) this.sonido.tocar("rotura");
+    }
     if (pieza >= 0) {
       mat = this.destruccion.material(pieza);
       if (!mat) { this.sonido.tocar("vacio"); return; }
@@ -176,7 +183,7 @@ export class Partida {
     this.inv.recoger({ tipo: "material", material: mat, cantidad: n });
     this.sonido.tocar("pico");
     const p = cam.clone().addScaledVector(dir, r.t);
-    if (pieza >= 0) this.hudInv.numero(p.x, p.y, p.z, PICO.dano, "cuerpo");
+    this.hudInv.numero(p.x, p.y, p.z, n, "material", `+${n} <img src="${rutaImagen(MATERIALES[mat].img)}">`);
   }
 
   /** Aplica los impactos del tick: daño a jugadores (sumando perdigones) y a piezas. */
@@ -189,6 +196,8 @@ export class Partida {
         else porJugador.set(im.p, { dano: im.dano, cabeza: im.cabeza, x: im.x, y: im.y, z: im.z });
       } else if (im.col >= 0) {
         const pieza = this.mundo.colision.cols[im.col].pieza;
+        const nat = this.mundo.naturales.get(im.col);
+        if (nat && this.destruccion.danarNatural(im.col, nat, im.dano) === 0) this.sonido.tocar("rotura", Math.hypot(im.x - this.jugador.pos.x, im.z - this.jugador.pos.z));
         if (pieza >= 0 && this.destruccion.danar(pieza, im.dano) === 0) this.sonido.tocar("rotura", Math.hypot(im.x - this.jugador.pos.x, im.z - this.jugador.pos.z));
       }
     }
@@ -299,9 +308,12 @@ export class Partida {
       this.mando = mandoVacio();
       this.mando.yaw = this.jugador.yaw;
     } else {
-      this.camTP.girar(mx, my);
+      const enMano = this.inv.actual;
+      this.apuntando = enTierra && e.bloqueado && enMano?.tipo === "arma" && this.inv.recargando === 0 && e.mantenida("apuntar");
+      const sens = this.fov / 75;   // al apuntar con zoom, el ratón gira menos
+      this.camTP.girar(mx * sens, my * sens);
       this.mando = {
-        adelante, derecha, saltar: e.mantenida("saltar"), sprint: e.mantenida("sprint"), agachar: e.mantenida("agachar"),
+        adelante, derecha, saltar: e.mantenida("saltar"), sprint: e.mantenida("sprint") && !this.apuntando, agachar: e.mantenida("agachar"),
         yaw: this.camTP.yaw, pitch: this.camTP.pitch,
       };
     }
@@ -327,7 +339,7 @@ export class Partida {
       } else this.jugador.paso(this.mando, this.mundo.colision, DT);
       // armas, pico y curaciones
       const disparar = enTierra && e.bloqueado && !this.libre && e.mantenida("disparar");
-      const accion = this.inv.paso(DT, { disparar, recargar: enTierra && e.pulsada("recargar") && n === 0 }, this.jugador);
+      const accion = this.inv.paso(DT, { disparar, recargar: enTierra && e.pulsada("recargar") && n === 0, apuntar: this.apuntando, moviendo: this.jugador.velocidadHorizontal > 1 || !this.jugador.enSuelo }, this.jugador);
       if (accion === "pico") { this.golpePico(); this.modelo.golpear(); }
       else if (accion) this.disparar(accion);
       const dianas = this.dianas.filter((d) => d.p.vivo).map((d) => d.p);
@@ -369,7 +381,14 @@ export class Partida {
     for (const h of this.dirigible.userData.helices as THREE.Object3D[]) h.rotation.z += dt * 12;
 
     const cam = this.esc.camara;
-    this.camTP.distancia = this.aBordo ? 34 : j.aire !== "no" ? 7 : 3.1;
+    this.camTP.distancia = this.aBordo ? 34 : j.aire !== "no" ? 7 : this.apuntando ? 1.7 : 3.1;
+    // zoom al apuntar
+    const manoAhora = this.inv.actual;
+    const fovObj = this.apuntando && manoAhora?.tipo === "arma" ? ARMAS[manoAhora.arma].zoom : 75;
+    this.fov += (fovObj - this.fov) * Math.min(1, dt * 14);
+    if (Math.abs(cam.fov - this.fov) > 0.01) { cam.fov = this.fov; cam.updateProjectionMatrix(); }
+    const tipoMira = this.libre || !enTierra ? "nada" : !manoAhora ? "pico" : manoAhora.tipo === "arma" ? manoAhora.arma : "cura";
+    this.hudInv.mira(tipoMira, tipoMira === "escopeta" || tipoMira === "fusil" ? this.inv.dispersion() : 0, this.fov, window.innerHeight, dt);
     if (this.libre) this.camLibre.colocar(cam);
     else this.camTP.colocar(cam, this.aBordo ? new THREE.Vector3(b.x, b.y - 2, b.z) : pv, this.jugador.alturaOjos, this.mundo.colision, dt);
     this.esc.seguirSombras(this.libre ? cam.position.clone().add(new THREE.Vector3(0, 0, -40).applyEuler(cam.rotation)) : pv);
@@ -378,6 +397,8 @@ export class Partida {
     actualizarNaturaleza(cam.position.x, cam.position.z);
     this.muro.actualizar(this.tormenta, this.tiempo);
     this.anillo.actualizar(this.tormenta);
+    for (const n of this.destruccion.rotasNaturales) ocultarNatural(n.x, n.z);
+    this.destruccion.rotasNaturales.length = 0;
     if (this.destruccion.rotas.length) { this.roturas.ocultar(this.destruccion.rotas); this.destruccion.rotas.length = 0; }
     this.vistaBotin!.actualizar(this.tiempo, cam);
     this.vistaProy.actualizar();
@@ -390,10 +411,8 @@ export class Partida {
     this.hudInv.actualizar(dt, cam, window.innerWidth, window.innerHeight);
     // vida de las construcciones dañadas cercanas
     const barras: { x: number; y: number; z: number; vida: number; max: number }[] = [];
-    for (const d of this.destruccion.danadas.values()) {
-      const pz = this.mundo.piezas[d.pieza];
-      if (Math.hypot(pz.x - j.pos.x, pz.y - j.pos.y, pz.z - j.pos.z) < 9) barras.push({ x: pz.x, y: pz.y, z: pz.z, vida: d.vida, max: d.max });
-    }
+    for (const d of this.destruccion.danadas.values())
+      if (Math.hypot(d.x - j.pos.x, d.y - j.pos.y, d.z - j.pos.z) < 9) barras.push(d);
     this.hudInv.estructuras(barras, cam, window.innerWidth, window.innerHeight);
 
     this.hud.actualizar(dt, this.jugador, this.libre, this.mundo, e.bloqueado || this.hudInv.abierto, this.esc.renderer.info.render);

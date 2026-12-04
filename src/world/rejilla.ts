@@ -65,6 +65,8 @@ const VESTIBLES: Record<number, string> = { [MURO.lleno]: "Straight", [MURO.vent
 const ALTO_KIT = 3.12;
 
 let contadorGrupos = 0;
+/** Nuevo identificador de grupo de rotura. */
+export const nuevoGrupo = () => ++contadorGrupos;
 
 /** Acumulador de piezas con utilidades de la rejilla. */
 export class Obra {
@@ -74,6 +76,13 @@ export class Obra {
   private pilares = new Set<string>();
 
   add(p: Pieza) { this.piezas.push(p); return p; }
+
+  /** Todas las piezas que añade fn forman un grupo de rotura (escaleras, tejados...). */
+  agrupar(fn: () => void) {
+    const inicio = this.piezas.length, g = nuevoGrupo();
+    fn();
+    for (let k = inicio; k < this.piezas.length; k++) if (this.piezas[k].grupo === undefined) this.piezas[k].grupo = g;
+  }
 
   caja(estilo: Estilo, x: number, y: number, z: number, sx: number, sy: number, sz: number, yaw = 0, extra: Partial<Pieza> = {}) {
     return this.add({ forma: "caja", estilo, x, y, z, sx, sy, sz, yaw, ...extra });
@@ -199,6 +208,10 @@ export class Obra {
    * Colisión: rampa invisible. Visual: 12 peldaños, losa inclinada por debajo y zancas laterales.
    */
   escalera(i: number, j: number, y: number, sube: Lado, estilo: Estilo = "hormigon", peldano: Estilo = "madera") {
+    this.agrupar(() => this.escaleraPiezas(i, j, y, sube, estilo, peldano));
+  }
+
+  private escaleraPiezas(i: number, j: number, y: number, sube: Lado, estilo: Estilo, peldano: Estilo) {
     const cx = i * TILE + TILE / 2, cz = j * TILE + TILE / 2;
     const yaw = YAW[sube];
     const ancho = TILE - GROSOR - 0.1;

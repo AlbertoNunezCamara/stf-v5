@@ -30,6 +30,8 @@ export interface DatosArma {
   velocidad: number;        // m/s del proyectil
   alcance: number;          // m: después el proyectil desaparece
   estructura: number;       // multiplicador del daño a construcciones
+  apuntado: number;         // multiplicador de la dispersión al apuntar
+  zoom: number;             // campo de visión (grados) al apuntar
   img: (rareza: number) => string;
 }
 
@@ -37,13 +39,13 @@ export const ARMAS: Record<IdArma, DatosArma> = {
   escopeta: {
     nombre: "Escopeta", dano: [9, 9.5, 10, 10.5, 11], cabeza: 1.8, perdigones: 10, cadencia: 1.1,
     cargador: [5, 5, 5, 6, 6], recarga: [5, 4.8, 4.6, 4.4, 4.2], dispersion: 0.075, dispersionPrimera: 0.075,
-    automatica: false, municion: "cartuchos", velocidad: 260, alcance: 60, estructura: 0.5,
+    automatica: false, municion: "cartuchos", velocidad: 260, alcance: 60, estructura: 0.5, apuntado: 0.8, zoom: 62,
     img: (r) => "escopeta_" + ["comun", "especial", "super_especial", "epica", "legendaria"][r],
   },
   fusil: {
     nombre: "Fusil de asalto", dano: [30, 31, 33, 35, 36], cabeza: 1.5, perdigones: 1, cadencia: 5.5,
-    cargador: [30, 30, 30, 30, 30], recarga: [2.6, 2.5, 2.4, 2.3, 2.2], dispersion: 0.03, dispersionPrimera: 0,
-    automatica: true, municion: "mediana", velocidad: 380, alcance: 250, estructura: 1,
+    cargador: [30, 30, 30, 30, 30], recarga: [2.6, 2.5, 2.4, 2.3, 2.2], dispersion: 0.03, dispersionPrimera: 0.002,
+    automatica: true, municion: "mediana", velocidad: 380, alcance: 250, estructura: 1, apuntado: 0.35, zoom: 50,
     img: (r) => "ar_" + RAREZAS[r].img,
   },
 };
@@ -89,7 +91,7 @@ export const PROB_RAREZA_SUELO = [0.42, 0.3, 0.18, 0.08, 0.02];
 export const PROB_RAREZA_COFRE = [0, 0.45, 0.33, 0.16, 0.06];
 
 export const rutaImagen = (img: string) => {
-  const ext = img === "cartuchos" || img === "municion_mediana" || img in MATERIALES ? ".webp" : ".jpg";
+  const ext = img === "cartuchos" || img === "municion_mediana" || img === "madera" || img === "piedra" || img === "metal" ? ".webp" : ".jpg";
   return import.meta.env.BASE_URL + "img/objetos/" + img + ext;
 };
 

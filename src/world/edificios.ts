@@ -163,7 +163,7 @@ export function edificio(o: Obra, p: Plano): number {
   // ---------------------------------------------------------------- tejado
   let altura = yTop;
   if (p.techo === "dosAguas" && Math.min(p.w, p.d) === 2 && vestido && (p.tejado ?? "teja") === "teja") {
-    tejadoKit(o, p, x0, z0, x1, z1, yTop, az);
+    o.agrupar(() => tejadoKit(o, p, x0, z0, x1, z1, yTop, az));
     altura = yTop + PISO;
   } else if (p.techo === "dosAguas" && Math.min(p.w, p.d) === 2) {
     const tej = p.tejado ?? "teja", col = p.colorTejado;

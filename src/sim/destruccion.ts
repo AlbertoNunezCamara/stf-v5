@@ -5,6 +5,8 @@ import { Pieza, materialDeEstilo, MaterialConstruccion } from "../world/piezas";
 import { MundoColision, Colisionador } from "./colision";
 import { MATERIALES } from "../data/objetos";
 
+export const VIDA_ARBOL = 150, VIDA_ROCA = 300;
+
 export class Destruccion {
   private vida = new Map<number, number>();         // por grupo (o −1 − índice de pieza si no tiene grupo)
   private miembros = new Map<number, number[]>();   // grupo → piezas
@@ -13,7 +15,10 @@ export class Destruccion {
   rotas: number[] = [];
   private guardadas: [number, Colisionador][] = [];
   /** Construcciones dañadas y aún en pie: pieza golpeada (para situar la barra), vida y vida máxima. */
-  danadas = new Map<number, { pieza: number; vida: number; max: number }>();
+  danadas = new Map<number | string, { x: number; y: number; z: number; vida: number; max: number }>();
+  /** Árboles y rocas rotos desde la última consulta (posición en el mapa; el render los oculta). */
+  rotasNaturales: { x: number; z: number }[] = [];
+  private vidaNat = new Map<number, number>();
 
   /** Vuelve a levantar todo lo roto (nueva partida). */
   reiniciar() {
@@ -21,6 +26,8 @@ export class Destruccion {
     this.guardadas.length = 0;
     this.vida.clear();
     this.danadas.clear();
+    this.vidaNat.clear();
+    this.rotasNaturales.length = 0;
     this.rotas.length = 0;
   }
 
@@ -57,7 +64,25 @@ export class Destruccion {
       this.danadas.delete(k);
       return 0;
     }
-    this.danadas.set(k, { pieza: i, vida: v, max: MATERIALES[mat].vida });
+    const p = this.piezas[i];
+    this.danadas.set(k, { x: p.x, y: p.y, z: p.z, vida: v, max: MATERIALES[mat].vida });
+    return v;
+  }
+
+  /** Daña un árbol, cactus o roca (colisionador k). Devuelve la vida que le queda. */
+  danarNatural(k: number, mat: "madera" | "piedra", cantidad: number): number {
+    const max = mat === "madera" ? VIDA_ARBOL : VIDA_ROCA;
+    const prev = this.vidaNat.get(k) ?? max;
+    if (prev <= 0) return 0;
+    const v = Math.max(0, prev - cantidad);
+    this.vidaNat.set(k, v);
+    const c = this.col.cols[k];
+    if (v <= 0) {
+      this.rotasNaturales.push({ x: c.cx, z: c.cz });
+      this.guardadas.push([k, { ...c }]);
+      this.col.desactivar(k);
+      this.danadas.delete("n" + k);
+    } else this.danadas.set("n" + k, { x: c.cx, y: (c.y0 + Math.min(c.y1, c.y0 + 3)) / 2 + 0.6, z: c.cz, vida: v, max });
     return v;
   }
 

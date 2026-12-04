@@ -6,7 +6,7 @@ import { Objeto, ARMAS, CURAS, MUNICIONES, MATERIAL_MAX, IdMunicion, IdMaterial,
 export const CASILLAS = 5;
 
 /** Lo que pide el controlador al inventario en un tick. */
-export interface OrdenArma { disparar: boolean; recargar: boolean; }
+export interface OrdenArma { disparar: boolean; recargar: boolean; apuntar?: boolean; moviendo?: boolean; }
 
 /** Disparo que hay que crear (dirección lo pone quien dispara: cámara o bot). */
 export interface Disparo { perdigones: number; dano: number; cabeza: number; dispersion: number; velocidad: number; alcance: number; estructura: number; }
@@ -19,6 +19,21 @@ export class Inventario {
   materiales: Record<IdMaterial, number> = { madera: 0, piedra: 0, metal: 0 };
   private espera = 0;          // hasta el siguiente disparo / golpe
   private descanso = 1;        // tiempo sin disparar (dispersión del primer disparo)
+  private bloom = 0;           // dispersión extra que se acumula al disparar seguido (fusil)
+  private ultimaOrden: OrdenArma = { disparar: false, recargar: false };
+
+  /** Dispersión actual (radianes) del arma en la mano: la usa el disparo y la mira del HUD. */
+  dispersion(orden: OrdenArma = this.ultimaOrden): number {
+    const o = this.actual;
+    if (!o || o.tipo !== "arma") return 0;
+    const a = ARMAS[o.arma];
+    let d = a.dispersion + (a.perdigones > 1 ? 0 : this.bloom);
+    if (orden.apuntar) d *= a.apuntado;
+    if (orden.moviendo) d *= 1.35;
+    // primer disparo tras un descanso: preciso si se apunta (fusil)
+    if (a.perdigones === 1 && orden.apuntar && this.descanso > 0.35) d = a.dispersionPrimera;
+    return d;
+  }
   recargando = 0;              // segundos restantes de recarga (0 = no)
   curando = 0;                 // segundos restantes de curación
   private disparoPrevio = false;
@@ -90,6 +105,8 @@ export class Inventario {
    */
   paso(dt: number, orden: OrdenArma, p: { vida: number; escudo: number }): Disparo | "pico" | null {
     this.espera = Math.max(0, this.espera - dt);
+    this.ultimaOrden = orden;
+    this.bloom = Math.max(0, this.bloom - dt * 0.06);
     const o = this.actual;
     const pulsado = orden.disparar && !this.disparoPrevio;
     this.disparoPrevio = orden.disparar;
@@ -135,11 +152,12 @@ export class Inventario {
     if (o.balas > 0 && this.espera <= 0 && (a.automatica ? orden.disparar : pulsado)) {
       o.balas--;
       this.espera = 1 / a.cadencia;
-      const primera = this.descanso > 0.35;
+      const disp = this.dispersion(orden);
       this.descanso = 0;
+      if (a.perdigones === 1) this.bloom = Math.min(0.035, this.bloom + 0.007);
       return {
         perdigones: a.perdigones, dano: a.dano[o.rareza], cabeza: a.cabeza,
-        dispersion: a.perdigones > 1 ? a.dispersion : primera ? a.dispersionPrimera : a.dispersion,
+        dispersion: disp,
         velocidad: a.velocidad, alcance: a.alcance, estructura: a.estructura,
       };
     }

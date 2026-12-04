@@ -75,3 +75,25 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1720; f
 .vida-estructura { position: absolute; left: 0; top: 0; text-align: center; font-weight: 800; font-size: 13px; text-shadow: 0 1px 3px #000; }
 .ve-barra { width: 110px; height: 7px; border-radius: 4px; background: rgba(0, 0, 0, 0.5); border: 1px solid rgba(255, 255, 255, 0.5); overflow: hidden; margin-bottom: 2px; }
 .ve-relleno { height: 100%; background: #f2f2f2; }
+.num-dano.material { font-size: 22px; display: flex; align-items: center; gap: 4px; }
+.num-dano.material img { width: 26px; height: 26px; object-fit: contain; }
+/* miras */
+.mira2 { position: absolute; left: 50%; top: 50%; width: 0; height: 0; --r: 10px; }
+.mira2 i { position: absolute; display: block; background: #fff; box-shadow: 0 0 0 1px #0008; }
+.mira2 .punto { width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; }
+.mira2 .t { display: none; }
+.mira2 .aro { display: none; background: none; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #0006, inset 0 0 0 1px #0006; }
+.mira2.nada { display: none; }
+.mira2.pico .aro { display: block; width: 16px; height: 16px; margin: -10px 0 0 -10px; }
+.mira2.pico .punto { display: none; }
+.mira2.fusil .t { display: block; }
+.mira2.fusil .t.a, .mira2.fusil .t.b { width: 2px; height: 9px; left: -1px; }
+.mira2.fusil .t.a { top: calc(-1 * var(--r) - 9px); } .mira2.fusil .t.b { top: var(--r); }
+.mira2.fusil .t.c, .mira2.fusil .t.d { height: 2px; width: 9px; top: -1px; }
+.mira2.fusil .t.c { left: calc(-1 * var(--r) - 9px); } .mira2.fusil .t.d { left: var(--r); }
+.mira2.escopeta .aro { display: block; width: calc(var(--r) * 2); height: calc(var(--r) * 2); left: calc(-1 * var(--r) - 2px); top: calc(-1 * var(--r) - 2px); }
+.mira2.escopeta .t { display: block; }
+.mira2.escopeta .t.a, .mira2.escopeta .t.b { width: 2px; height: 6px; left: -1px; }
+.mira2.escopeta .t.a { top: calc(-1 * var(--r) - 9px); } .mira2.escopeta .t.b { top: calc(var(--r) + 3px); }
+.mira2.escopeta .t.c, .mira2.escopeta .t.d { height: 2px; width: 6px; top: -1px; }
+.mira2.escopeta .t.c { left: calc(-1 * var(--r) - 9px); } .mira2.escopeta .t.d { left: calc(var(--r) + 3px); }

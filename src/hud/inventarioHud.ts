@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { Inventario, CASILLAS } from "../sim/inventario";
 import { ARMAS, CURAS, MUNICIONES, MATERIALES, imagenObjeto, nombreObjeto, colorObjeto, rutaImagen, IdMaterial, IdMunicion, Objeto } from "../data/objetos";
 
-export type TipoNumero = "cuerpo" | "cabeza" | "escudo";
+export type TipoNumero = "cuerpo" | "cabeza" | "escudo" | "material";
 
 export interface AccionesInventario {
   soltarCasilla(i: number): void;
@@ -32,6 +32,7 @@ export class HudInventario {
     const div = (cls: string, html = "") => { const d = document.createElement("div"); d.className = cls; d.innerHTML = html; raiz.appendChild(d); return d; };
     this.numeros = div("numeros-dano");
     this.marca = div("marca-impacto");
+    this.miraEl = div("mira2", `<i class="t a"></i><i class="t b"></i><i class="t c"></i><i class="t d"></i><i class="aro"></i><i class="punto"></i>`);
     this.barra = div("barra-inv");
     this.recursos = div("recursos");
     this.uso = div("uso", `<div class="uso-barra"><div class="uso-relleno"></div></div><span></span>`);
@@ -58,6 +59,16 @@ export class HudInventario {
   }
 
   private barrasEstr: HTMLDivElement[] = [];
+  private miraEl: HTMLDivElement;
+  private radioSuave = 10;
+
+  /** Mira según lo que se lleva: punto (curas), aro (pico), cruz (fusil) o círculo (escopeta). El tamaño sigue a la dispersión. */
+  mira(tipo: "pico" | "fusil" | "escopeta" | "cura" | "nada", dispersion: number, fovGrados: number, alto: number, dt: number) {
+    this.miraEl.className = "mira2 " + tipo;
+    const r = Math.tan(dispersion) / Math.tan((fovGrados * Math.PI) / 360) * alto / 2;
+    this.radioSuave += (Math.max(3, r) - this.radioSuave) * Math.min(1, dt * 18);
+    this.miraEl.style.setProperty("--r", this.radioSuave.toFixed(1) + "px");
+  }
 
   /** Barras de vida de las construcciones dañadas cercanas, sobre la pieza. */
   estructuras(lista: { x: number; y: number; z: number; vida: number; max: number }[], camara: THREE.Camera, ancho: number, alto: number) {
@@ -89,12 +100,13 @@ export class HudInventario {
   }
 
   /** Número de daño que sale del punto de impacto. */
-  numero(x: number, y: number, z: number, n: number, tipo: TipoNumero) {
+  numero(x: number, y: number, z: number, n: number, tipo: TipoNumero, html?: string) {
     const el = document.createElement("div");
     el.className = "num-dano " + tipo;
-    el.textContent = String(Math.round(n));
+    if (html) el.innerHTML = html; else el.textContent = String(Math.round(n));
     this.numeros.appendChild(el);
     this.lista.push({ el, pos: new THREE.Vector3(x, y, z), t: 0, dx: (Math.random() - 0.5) * 40 });
+    if (tipo === "material") return;
     this.marca.classList.remove("activa"); void this.marca.offsetWidth; this.marca.classList.add("activa");
     if (tipo === "cabeza") this.marca.classList.add("cabeza"); else this.marca.classList.remove("cabeza");
   }
