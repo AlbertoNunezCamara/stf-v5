@@ -5,11 +5,17 @@
 import { Personaje } from "../sim/personaje";
 import { Mundo } from "../world/mundo";
 import { Tormenta } from "../sim/tormenta";
-import { FASES, ESCALA_RELOJ } from "../data/tormenta";
+import { ESCALA_RELOJ } from "../data/tormenta";
 import type { Accion } from "../game/entrada";
 
-const reloj = (s: number) => { const t = Math.max(0, Math.ceil(s)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
-const RUMBOS = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"];
+const relojTxt = (s: number) => { const t = Math.max(0, Math.ceil(s)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+/** Iconos del HUD (SVG con el color del texto). */
+const svg = (d: string) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+export const ICONO = {
+  reloj: svg(`<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>`),
+  persona: svg(`<circle cx="12" cy="7" r="4.5" fill="currentColor"/><path d="M3.5 22c0-5 3.8-8.5 8.5-8.5s8.5 3.5 8.5 8.5z" fill="currentColor"/>`),
+  mira: svg(`<circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M12 1.5v6M12 16.5v6M1.5 12h6M16.5 12h6" stroke="currentColor" stroke-width="2.6"/>`),
+};
 
 export class Hud {
   private dep: HTMLDivElement;
@@ -29,7 +35,7 @@ export class Hud {
   private velo: HTMLDivElement;
   private muerte: HTMLDivElement;
   private golpes: HTMLDivElement;
-  private ayuda: HTMLDivElement;
+
   private botonControles: HTMLButtonElement;
   private indic: HTMLDivElement;
   private feed: HTMLDivElement;
@@ -61,25 +67,16 @@ export class Hud {
     this.ptsDiv = div("pts");
     this.muerte = div("muerte", "");
     this.muerte.style.display = "none";
-    this.ayuda = div("ayuda");
+
     this.botonControles = document.createElement("button");
     this.botonControles.className = "boton-controles";
     this.botonControles.textContent = "⚙ Controles";
     raiz.appendChild(this.botonControles);
   }
 
-  /** Ayuda de controles con las teclas asignadas (t da el nombre de la tecla de cada acción). */
-  ayudaControles(t: (a: Accion) => string) {
-    const b = (a: Accion) => `<b>${t(a)}</b>`;
-    const mov = (["adelante", "izquierda", "atras", "derecha"] as Accion[]).map(t).join("");
-    const casillas = (["casilla1", "casilla2", "casilla3", "casilla4", "casilla5"] as Accion[]).map(t).join(" ");
-    this.ayuda.innerHTML =
-      `<b>${mov.length === 4 ? mov : (["adelante", "izquierda", "atras", "derecha"] as Accion[]).map(t).join(" ")}</b> moverse · ${b("sprint")} sprint · ${b("saltar")} saltar · ${b("agachar")} agacharse<br>` +
-      `${b("muro")} muro · ${b("suelo")} suelo · ${b("rampa")} rampa · ${b("cono")} cono · ${b("apuntar")} (construyendo) cambiar material · ${b("editar")} editar (clic en casillas, ${b("editar")} confirma, ${b("recargar")} la deja entera)<br>` +
-      `${b("disparar")} disparar / pico · ${b("apuntar")} apuntar · ${b("recargar")} recargar · ${b("interactuar")} recoger / abrir cofre · ${b("pico")} pico · <b>${casillas}</b>, ${b("siguiente")} y ${b("anterior")} casillas · ${b("inventario")} inventario<br>` +
-      `${b("camaraLibre")} cámara libre (${b("subir")} / ${b("bajar")} sube y baja) · ${b("teletransporte")} ir al siguiente spot · ${b("reiniciar")} siguiente partida · ${b("formato")} solos/dúos · ${b("torneo")} tipo de torneo · ${b("depuracion")} datos · ${b("controles")} controles · <b>Esc</b> soltar ratón<br>` +
-      `${b("clasificacion")} clasificación y estadísticas · ${b("minimapa")} minimapa grande · ${b("coach")} <b>modo coach</b>: ${b("ordenes")} órdenes · ${b("vistaCoach")} cámara · ${b("jugadorAnterior")} ${b("jugadorSiguiente")} jugador · ${b("velocidad")} velocidad`;
-  }
+  /** Teclas que se recuerdan con el juego en pausa (la lista completa está en el panel de controles). */
+  private teclas: (a: Accion) => string = () => "";
+  ayudaControles(t: (a: Accion) => string) { this.teclas = t; }
 
   /** Aviso grande arriba en el centro (cambio de fase, surge) durante unos segundos. */
   anuncio(html: string, s = 4) {
@@ -115,7 +112,7 @@ export class Hud {
   /** Información del equipo arriba a la izquierda: vida, escudo, nombre, kills y estado de cada uno ([] lo oculta). */
   miembros(l: { nombre: string; vida: number; escudo: number; kills: number; estado: string; seguido?: boolean }[]) {
     this.equipo.style.display = l.length ? "" : "none";
-    const html = l.map((c) => `<div class="miembro${c.seguido ? " seguido" : ""}"><div class="nombre">${c.nombre}<span>✖ ${c.kills}${c.estado ? " · " + c.estado : ""}</span></div>` +
+    const html = l.map((c) => `<div class="miembro${c.seguido ? " seguido" : ""}"><div class="nombre">${c.nombre}<span>${c.estado ? c.estado + " · " : ""}${ICONO.mira}${c.kills}</span></div>` +
       `<div class="mini escudo"><div style="width:${c.escudo}%"></div></div><div class="mini vida"><div style="width:${c.vida}%"></div></div></div>`).join("");
     if (this.equipo.innerHTML !== html) this.equipo.innerHTML = html;
   }
@@ -136,31 +133,25 @@ export class Hud {
     setTimeout(() => d.remove(), 6000);
   }
 
-  partida(p: { vida: number; escudo: number; vivo: boolean; pos: { x: number; z: number } }, t: Tormenta, tiempo: number, camX: number, camZ: number, vivos = 1, kills = 0, surge = "") {
+  /**
+   * Bajo el minimapa: reloj de la tormenta (blanco en espera, morado cerrándose), vivos y eliminaciones; y el surge
+   * solo cuando hay aviso o está activo (con el above / below del que se mira).
+   */
+  partida(p: { vida: number; escudo: number; vivo: boolean; pos: { x: number; z: number } }, t: Tormenta, camX: number, camZ: number, vivos: number, kills: number,
+    surge: { estado: "aviso" | "activo"; limite: number; margen: number } | null) {
     this.vidaBarra.style.width = p.vida + "%";
     this.escudoBarra.style.width = p.escudo + "%";
     this.vidaTexto.textContent = String(Math.ceil(p.vida));
     this.escudoTexto.textContent = String(Math.ceil(p.escudo));
     this.velo.style.opacity = t.fuera(camX, camZ) ? "1" : "0";
-
-    const fase = Math.min(t.fase + 1, FASES.length);
-    let linea: string;
-    if (t.estado === "previa") linea = `La tormenta aparece en ${reloj(t.restante * ESCALA_RELOJ)}`;
-    else if (t.estado === "espera") linea = `Fase ${fase} · la tormenta se cierra en <b>${reloj(t.restante * ESCALA_RELOJ)}</b>`;
-    else if (t.estado === "cierre") linea = `Fase ${fase} · <b class="cerrando">la tormenta se está cerrando</b> · ${reloj(t.restante * ESCALA_RELOJ)}`;
-    else linea = "La tormenta se ha cerrado del todo";
-    // distancia y rumbo hasta la próxima zona segura
-    const obj = t.estado === "final" ? t.actual : t.siguiente;
-    const dx = obj.x - p.pos.x, dz = obj.z - p.pos.z;
-    const dist = Math.hypot(dx, dz) - obj.r;
-    let zona = "Dentro de la próxima zona segura";
-    if (dist > 0) {
-      const ang = Math.atan2(dx, -dz);   // 0 = norte (−z), sentido horario
-      zona = `Próxima zona segura a <b>${Math.ceil(dist)} m</b> al ${RUMBOS[((Math.round(ang / (Math.PI / 4)) % 8) + 8) % 8]}`;
+    const cerrando = t.estado === "cierre";
+    const reloj = t.estado === "final" ? "" : `<span class="dato reloj${cerrando ? " cerrando" : ""}" title="${cerrando ? "La tormenta se está cerrando" : "La tormenta se cierra en"}">${ICONO.reloj}${relojTxt(t.restante * ESCALA_RELOJ)}</span>`;
+    let html = `<div class="fila-info">${reloj}<span class="dato" title="Jugadores vivos">${ICONO.persona}${vivos}</span><span class="dato" title="Eliminaciones">${ICONO.mira}${kills}</span></div>`;
+    if (surge) {
+      const m = surge.margen === Infinity ? "" : surge.margen >= 0 ? `<span class="above">▲ ${Math.round(surge.margen)}</span>` : `<span class="below">▼ ${Math.round(-surge.margen)}</span>`;
+      html += `<div class="surge ${surge.estado}">SURGE${surge.estado === "aviso" ? " (aviso)" : ""} · ${surge.limite} ${m}</div>`;
     }
-    this.infoTormenta.innerHTML = `<div>${linea}</div><div class="sub">${zona} · daño ${t.dano}/s · surge ${t.limiteSurge}</div>` +
-      `<div class="sub">Tiempo de partida ${reloj(tiempo * ESCALA_RELOJ)}</div>` +
-      `<div class="vivos">👤 ${vivos} vivos · ✖ ${kills} eliminaciones</div>` + surge;
+    if (this.infoTormenta.innerHTML !== html) this.infoTormenta.innerHTML = html;
   }
 
   alternarDepuracion() { this.verDep = !this.verDep; this.dep.style.display = this.verDep ? "" : "none"; }
@@ -171,10 +162,14 @@ export class Hud {
   actualizar(dt: number, p: Personaje, libre: boolean, mundo: Mundo, bloqueado: boolean, info: { calls: number; triangles: number }) {
     this.fps += (1 / Math.max(dt, 1e-4) - this.fps) * 0.05;
     this.aviso.style.display = bloqueado ? "none" : "";
-    this.aviso.textContent = this.coach ? "Haz clic para mover la cámara con el ratón" : "Haz clic para jugar";
+    const t = this.teclas;
+    const html = this.coach
+      ? `Haz clic para girar la cámara con el ratón<small><b>${t("ordenes")}</b> órdenes · <b>${t("vistaCoach")}</b> cámara · <b>${t("jugadorAnterior")} ${t("jugadorSiguiente")}</b> jugador · <b>${t("velocidad")}</b> velocidad · <b>${t("clasificacion")}</b> clasificación · <b>${t("coach")}</b> modo jugador · <b>${t("controles")}</b> todos los controles</small>`
+      : `Haz clic para jugar<small><b>${t("clasificacion")}</b> clasificación · <b>${t("minimapa")}</b> mapa · <b>${t("reiniciar")}</b> siguiente partida · <b>${t("coach")}</b> modo coach · <b>${t("controles")}</b> todos los controles</small>`;
+    if (this.aviso.innerHTML !== html) this.aviso.innerHTML = html;
     this.tAnuncio -= dt;
     this.anuncioDiv.style.opacity = this.tAnuncio > 0 ? "1" : "0";
-    this.ayuda.style.display = bloqueado ? "none" : "";
+
     this.botonControles.style.display = bloqueado ? "none" : "";   // los controles se ven solo con el juego en pausa
     this.mira.style.display = "none";   // la mira la dibuja el HUD del inventario según el objeto
 

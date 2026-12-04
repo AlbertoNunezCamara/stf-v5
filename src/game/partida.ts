@@ -50,7 +50,7 @@ const CLAVE_TORNEO = "stf5_torneo";
 const CLAVE_ORDENES = "stf5_ordenes";
 
 type CamaraCoach = "seguir" | "aerea" | "libre" | "auto";
-const NOMBRE_CAMARA: Record<CamaraCoach, string> = { seguir: "seguir jugador", aerea: "vista aérea", libre: "cámara libre", auto: "automática (a la acción)" };
+const NOMBRE_CAMARA: Record<CamaraCoach, string> = { seguir: "seguir", aerea: "aérea", libre: "libre", auto: "automática" };
 const VELOCIDADES = [1, 2, 4];
 
 export class Partida {
@@ -853,16 +853,10 @@ export class Partida {
     this.hud.actualizar(dt, fp, this.libre, this.mundo, e.bloqueado || this.hudInv.abierto, this.esc.renderer.info.render);
     this.avisosFase();
     const vivos = this.competidores.filter((c) => c.vivo).length;
-    // surge: estado y above / below del que se mira
-    let surge = "";
-    if (sim.surge.estado !== "no" && foco.vivo) {
-      const m = margenSurge(this.competidores.map((c) => c.p), fp, sim.surge.limite);
-      const txt = m === Infinity ? "" : m >= 0 ? ` · <span class="above">above ${Math.round(m)}</span>` : ` · <span class="below">below ${Math.round(-m)}</span>`;
-      surge = `<div class="surge ${sim.surge.estado}">${sim.surge.estado === "activo" ? "SURGE ACTIVO" : "AVISO DE SURGE"} (${sim.surge.limite})${txt}</div>`;
-    }
-    const info = `<div class="sub">${TORNEOS[this.torneo].nombre} · ${this.duos ? "dúos" : "solos"} · partida ${Math.min(this.clasif.jugadas + (this.ultimoResultado ? 0 : 1), this.clasif.total)}/${this.clasif.total}</div>` +
-      (this.coach ? `<div class="sub">Siguiendo a <b>${foco.nombre}</b></div>` : "") + surge;
-    this.hud.partida(fp, sim.tormenta, sim.tiempo, cam.position.x, cam.position.z, vivos, foco.kills, info);
+    // surge (solo si hay aviso o está activo): límite y above / below del que se mira
+    const surge = sim.surge.estado !== "no" && foco.vivo
+      ? { estado: sim.surge.estado, limite: sim.surge.limite, margen: margenSurge(this.competidores.map((c) => c.p), fp, sim.surge.limite) } : null;
+    this.hud.partida(fp, sim.tormenta, cam.position.x, cam.position.z, vivos, foco.kills, surge);
     // PTS en directo: los del torneo y lo que se lleva en esta partida
     const miEquipo = this.nombreMiEquipo();
     const enPartida = this.ultimoResultado ? 0 : sim.puntosEquipo(this.yo.equipo);
@@ -870,7 +864,7 @@ export class Partida {
     const tabla = this.clasif.tabla();
     // puesto provisional en el torneo contando la partida en curso
     const provisional = tabla.filter((f) => f.equipo !== miEquipo).filter((f) => f.pts > total).length + 1;
-    this.hud.pts(`PTS <b>${total}</b> · esta partida +${enPartida} · ${provisional}º del torneo`);
+    this.hud.pts(`<span class="etq">PTS</span><b>${total}</b>${enPartida ? `<span class="mas">+${enPartida}</span>` : ""}<span class="puesto" title="Puesto en el torneo">${provisional}º</span>`);
     // equipo arriba a la izquierda: en el modo jugador, tu compañero; en el coach, tu equipo entero
     const estado = (c: Competidor) => c.vivo ? (c.aBordo ? "en el dirigible" : c.tarjeta ? "lleva una tarjeta" : "") : sim.reboot.tarjetas.some((k) => k.de === c) ? "tarjeta en el suelo" : c.puesto ? "eliminado" : "esperando reboot";
     const miembros = this.competidores.filter((c) => c.aliado(this.yo) && (this.coach || c !== this.yo));
@@ -893,13 +887,13 @@ export class Partida {
         : j.aire === "caida" ? `Pulsa <b>${this.t("saltar")}</b> para abrir el paracaídas · mira hacia abajo y avanza para caer en picado` : aviso);
     }
     // barra del coach
-    this.barraCoach.mostrar(this.coach ? `MODO COACH · cámara <b>${NOMBRE_CAMARA[this.camCoach]}</b> (${this.t("vistaCoach")}) · ` +
-      `<b>${foco.nombre}</b> (${this.t("jugadorAnterior")} ${this.t("jugadorSiguiente")}) · velocidad <b>x${this.velocidad}</b> (${this.t("velocidad")}) · ${this.t("ordenes")} órdenes` : null);
+    this.barraCoach.mostrar(this.coach ? `<span class="etq">COACH</span><b>${foco.nombre}</b> · ${NOMBRE_CAMARA[this.camCoach]} · <b>x${this.velocidad}</b>` : null);
     // minimapa: tu equipo siempre; en el coach, todos
     const marcas: MarcasMapa = {
       tormenta: sim.tormenta, transporte: sim.transporte, competidores: this.competidores, equipo: this.yo.equipo, todos: this.coach,
       seguido: this.coach ? foco : null, camara: { x: cam.position.x, z: cam.position.z, yaw: this.coach && this.camCoach === "libre" ? this.camLibre.yaw : this.libre ? this.camLibre.yaw : this.camTP.yaw },
       caida: this.coach ? this.ordenes.caida : null, nombres: this.coach && this.camCoach === "aerea",
+      foco: foco.enJuego ? { x: fp.pos.x, z: fp.pos.z } : null,
     };
     this.minimapa.actualizar(dt, marcas);
     // paneles

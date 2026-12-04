@@ -11,11 +11,13 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1720; f
 .ayuda { position: absolute; bottom: 86px; left: 12px; max-width: 62%; font-size: 13px; background: #0008; padding: 8px 12px; border-radius: 6px; line-height: 1.6; }
 .ayuda b { color: #ffd34f; }
 .mira { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px #0009; }
-.aviso-clic { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); font-size: 18px; background: #000a; padding: 10px 18px; border-radius: 8px; }
+.aviso-clic { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); font-size: 18px; font-weight: 700; background: #000a; padding: 10px 18px; border-radius: 8px; text-align: center; max-width: 80%; }
+.aviso-clic small { display: block; margin-top: 6px; font-size: 13px; font-weight: 400; opacity: .9; line-height: 1.6; }
+.aviso-clic small b { color: #ffd34f; }
 .zona { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); font-size: 22px; font-weight: 700; text-shadow: 0 2px 6px #000; opacity: 0; transition: opacity .6s; }
 
 /* --- partida: tormenta, vida y escudo --- */
-.info-tormenta { position: absolute; top: 222px; right: 12px; text-align: right; font-size: 15px; background: #0009; padding: 8px 14px; border-radius: 6px; line-height: 1.5; }
+.info-tormenta { position: absolute; top: 220px; right: 12px; width: 200px; box-sizing: border-box; padding: 0 !important; background: none !important; text-align: right; font-size: 15px; background: #0009; padding: 8px 14px; border-radius: 6px; line-height: 1.5; }
 .info-tormenta .sub { font-size: 13px; opacity: .85; }
 .info-tormenta b { color: #d9b3ff; }
 .info-tormenta .cerrando { color: #ff8cf0; }
@@ -189,3 +191,24 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1720; f
 .progreso-sim { margin-top: 10px; }
 .barra-sim { height: 8px; background: #ffffff22; border-radius: 4px; overflow: hidden; margin-top: 4px; }
 .barra-sim div { height: 100%; background: #4fb3ff; transition: width .3s; }
+/* HUD más limpio: fila bajo el minimapa, PTS, barra del coach */
+.info-tormenta .fila-info { display: flex; justify-content: space-between; gap: 6px; }
+.info-tormenta .dato { display: flex; align-items: center; gap: 5px; background: #000a; border-radius: 6px; padding: 4px 9px; font-size: 17px; font-weight: 800; text-shadow: 0 1px 2px #000; font-variant-numeric: tabular-nums; }
+.info-tormenta .dato svg, .equipo svg { width: 17px; height: 17px; flex: none; }
+.info-tormenta .reloj { color: #fff; }
+.info-tormenta .reloj.cerrando { color: #d08cff; }
+.info-tormenta .surge { margin-top: 6px; background: #000a; border-radius: 6px; padding: 4px 9px; font-size: 14px; font-weight: 800; text-align: center; }
+.equipo .nombre span { display: flex; align-items: center; gap: 3px; }
+.equipo svg { width: 13px; height: 13px; }
+.pts { display: flex; align-items: baseline; gap: 8px; padding: 5px 14px; }
+.pts .etq { font-size: 12px; font-weight: 800; opacity: .8; letter-spacing: 1px; }
+.pts b { font-size: 22px; }
+.pts .mas { font-size: 13px; color: #7dff6a; font-weight: 700; }
+.pts .puesto { font-size: 13px; opacity: .85; }
+.barra-coach .etq { font-size: 11px; font-weight: 800; letter-spacing: 1px; background: #2a7fd4; border-radius: 4px; padding: 1px 6px; margin-right: 8px; }
+/* ventanas estrechas: vida, escudo y PTS suben por encima del inventario para no pisarse */
+@media (max-width: 1100px) {
+  .barras { bottom: 104px; width: 240px; }
+  .pts { bottom: 104px; left: auto; right: 24px; transform: none; }
+  .recursos { bottom: 150px; }
+}

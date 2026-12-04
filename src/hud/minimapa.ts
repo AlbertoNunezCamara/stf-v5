@@ -47,6 +47,8 @@ export interface MarcasMapa {
   camara: { x: number; z: number; yaw: number };
   caida: { x: number; z: number } | null;
   nombres: boolean;
+  /** El que se mira: si está fuera de la próxima zona, una línea le marca el camino. */
+  foco?: { x: number; z: number } | null;
 }
 
 /** Pinta el mapa con lo que haya que marcar en un lienzo del tamaño que sea. */
@@ -65,6 +67,16 @@ export function pintarMapa(g: CanvasRenderingContext2D, fondo: HTMLCanvasElement
   g.setLineDash([]);
   g.strokeStyle = "#c06cff";
   g.beginPath(); g.arc(t.actual.x * k, t.actual.z * k, Math.max(0, t.actual.r * k), 0, Math.PI * 2); g.stroke();
+  // camino a la zona segura (al borde más cercano) si se está fuera
+  const zona = t.estado === "final" ? t.actual : t.siguiente;
+  if (m.foco) {
+    const dx = zona.x - m.foco.x, dz = zona.z - m.foco.z, d = Math.hypot(dx, dz);
+    if (d > zona.r) {
+      const k2 = (d - zona.r) / d;
+      g.strokeStyle = "#ffffffdd"; g.lineWidth = 2; g.setLineDash([4, 3]);
+      g.beginPath(); g.moveTo(m.foco.x * k, m.foco.z * k); g.lineTo((m.foco.x + dx * k2) * k, (m.foco.z + dz * k2) * k); g.stroke(); g.setLineDash([]);
+    }
+  }
   // ruta del dirigible mientras alguien va a bordo
   const tr = m.transporte;
   if (m.competidores.some((c) => c.vivo && c.aBordo)) {
