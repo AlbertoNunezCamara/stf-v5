@@ -147,10 +147,11 @@ export class Partida {
   /** Dispara desde el jugador hacia el punto que hay bajo la mira. */
   private disparar(d: Disparo) {
     const cam = this.esc.camara.position, dir = this.dirCamara(), j = this.jugador;
-    const r = this.mundo.colision.rayo(cam.x, cam.y, cam.z, dir.x, dir.y, dir.z, 400);
-    const objetivo = cam.clone().addScaledVector(dir, Math.max(r.t, 4));
-    const ox = j.pos.x, oy = j.pos.y + j.alturaOjos - 0.15, oz = j.pos.z;
-    const base = objetivo.sub(new THREE.Vector3(ox, oy, oz)).normalize();
+    // las balas siguen la línea de la mira: salen del punto de esa línea que está a la altura del jugador
+    const ojo = new THREE.Vector3(j.pos.x, j.pos.y + j.alturaOjos, j.pos.z);
+    const ini = cam.clone().addScaledVector(dir, Math.max(0, ojo.sub(cam).dot(dir)));
+    const ox = ini.x, oy = ini.y, oz = ini.z;
+    const base = dir.clone();
     // base ortonormal para la dispersión
     const u = new THREE.Vector3().crossVectors(base, new THREE.Vector3(0, 1, 0)).normalize(), w = new THREE.Vector3().crossVectors(u, base);
     for (let k = 0; k < d.perdigones; k++) {

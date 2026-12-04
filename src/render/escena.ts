@@ -97,6 +97,11 @@ export function crearEscena(lienzo: HTMLCanvasElement): Escena {
   ao.updateGtaoMaterial({ radius: 1.6, distanceExponent: 1.5, thickness: 2, scale: 1.2, samples: 8 });
   ao.blendIntensity = 0.85;
   composer.addPass(ao);
+  // los objetos marcados con userData.sinAO (sprites del botín, haces, anillos, balas) no entran en la AO:
+  // si no, su cuadrado entero oscurece lo que hay detrás
+  const aoInterno = ao as unknown as { overrideVisibility: () => void };
+  const ocultarBase = aoInterno.overrideVisibility.bind(ao);
+  aoInterno.overrideVisibility = () => { ocultarBase(); escena.traverse((o) => { if (o.userData.sinAO) o.visible = false; }); };
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.22, 0.6, 0.92);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());

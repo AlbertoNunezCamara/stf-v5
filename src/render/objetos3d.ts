@@ -116,6 +116,7 @@ function tarjeta(o: Objeto): THREE.Group {
     capa.position.y = h / 2;
     g.add(capa);
   }
+  g.traverse((o) => { o.userData.sinAO = true; });   // con recorte: fuera de la AO (si no, se ve un cuadrado oscuro)
   return g;
 }
 

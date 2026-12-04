@@ -94,6 +94,7 @@ export class VistaBotin {
         g.add(anillo);
         if (arma) g.add(new THREE.Mesh(this.geoHaz, materialColor(color, 0.28, true)));
         g.userData.sprite = sp;
+        g.traverse((h) => { h.userData.sinAO = true; });
         g.userData.fase = Math.random() * 6;
         g.position.set(o.x, o.y, o.z);
         this.objetos.set(o.id, g);
@@ -129,6 +130,7 @@ export class VistaProyectiles {
     const g = new THREE.BoxGeometry(0.035, 0.035, 1.6).translate(0, 0, -0.8);
     this.malla = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: 0xffe9a0, toneMapped: false }), VistaProyectiles.MAX);
     this.malla.frustumCulled = false;
+    this.malla.userData.sinAO = true;
     this.malla.count = 0;
   }
 
