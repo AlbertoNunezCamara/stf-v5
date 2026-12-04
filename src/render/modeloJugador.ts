@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { Personaje } from "../sim/personaje";
 import { Objeto } from "../data/objetos";
 import { mallaObjeto, claveObjeto } from "./objetos3d";
+import { modeloMano } from "./modelosMano";
 
 export interface AspectoJugador { piel: number; camiseta: number; pantalon: number; botas: number; pelo: number; }
 
@@ -93,7 +94,8 @@ export class ModeloJugador {
     this.claveMano = k;
     this.mano.clear();
     this.enMano = o === null ? null : o === "pico" ? "pico" : o.tipo === "arma" ? "arma" : "cura";
-    if (o !== null) this.mano.add(mallaObjeto(o));
+    const m = o === null ? null : o === "pico" ? mallaObjeto("pico") : modeloMano(o);
+    if (m) this.mano.add(m);
   }
 
   /** Empieza la animación de golpe con el pico. */
