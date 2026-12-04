@@ -3,8 +3,30 @@
 import * as THREE from "three";
 import { Botin } from "../sim/botin";
 import { Proyectiles } from "../sim/proyectiles";
-import { colorObjeto } from "../data/objetos";
-import { mallaObjeto } from "./objetos3d";
+import { colorObjeto, imagenObjeto } from "../data/objetos";
+import recortes from "../../public/img/objetos/recorte/recorte.json";
+
+const cargadorTex = new THREE.TextureLoader();
+const matsSprite = new Map<string, THREE.SpriteMaterial>();
+/** Sprite con la imagen recortada (sin fondo) del objeto: la misma que se ve en el inventario. */
+function materialSprite(url: string): THREE.SpriteMaterial {
+  const nombre = url.slice(url.lastIndexOf("/") + 1, url.lastIndexOf("."));
+  let m = matsSprite.get(nombre);
+  if (!m) {
+    const t = cargadorTex.load(import.meta.env.BASE_URL + "img/objetos/recorte/" + nombre + ".png");
+    t.colorSpace = THREE.SRGBColorSpace;
+    matsSprite.set(nombre, (m = new THREE.SpriteMaterial({ map: t, transparent: true, depthWrite: false })));
+  }
+  return m;
+}
+const matsColor = new Map<string, THREE.MeshBasicMaterial>();
+function materialColor(color: string, opacidad: number, aditivo: boolean): THREE.MeshBasicMaterial {
+  const k = color + opacidad + aditivo;
+  let m = matsColor.get(k);
+  if (!m) matsColor.set(k, (m = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: opacidad, depthWrite: false, side: THREE.DoubleSide,
+    blending: aditivo ? THREE.AdditiveBlending : THREE.NormalBlending })));
+  return m;
+}
 import { MallasPiezas } from "./piezas";
 import { MallasModelos } from "./modelos";
 
@@ -15,8 +37,8 @@ export class VistaBotin {
   private objetos = new Map<number, THREE.Object3D>();
   private cofres = new Map<number, THREE.Group>();
   private version = -1;
-  private geoHaz = new THREE.CylinderGeometry(0.05, 0.12, 2.4, 8, 1, true).translate(0, 1.2, 0);
-  private geoHalo = new THREE.CircleGeometry(0.45, 24).rotateX(-Math.PI / 2);
+  private geoHaz = new THREE.CylinderGeometry(0.07, 0.16, 3.2, 8, 1, true).translate(0, 1.6, 0);
+  private geoAnillo = new THREE.RingGeometry(0.32, 0.42, 24).rotateX(-Math.PI / 2);
   private matCofre = new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.7 });
   private matHerraje = new THREE.MeshStandardMaterial({ color: 0xe0b23a, roughness: 0.35, metalness: 0.8, emissive: 0x6a4a00, emissiveIntensity: 0.6 });
 
@@ -56,22 +78,23 @@ export class VistaBotin {
         vivos.add(o.id);
         if (this.objetos.has(o.id)) continue;
         const g = new THREE.Group();
-        const color = new THREE.Color(colorObjeto(o.obj));
-        // modelo 3D flotando y girando despacio, con un halo del color de su rareza en el suelo
-        const modelo = mallaObjeto(o.obj);
-        const giro = new THREE.Group();
-        giro.add(modelo);
-        if (o.obj.tipo === "arma") { modelo.position.z = 0.25; giro.position.y = 0.35; }
-        else giro.position.y = 0.12;
-        g.add(giro);
-        const halo = new THREE.Mesh(this.geoHalo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.45, depthWrite: false, blending: THREE.AdditiveBlending }));
-        halo.position.y = 0.03;
-        g.add(halo);
-        if (o.obj.tipo === "arma") {
-          const haz = new THREE.Mesh(this.geoHaz, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.3, depthWrite: false, blending: THREE.AdditiveBlending }));
-          g.add(haz);
-        }
-        g.userData.giro = giro;
+        // como en STF V4: la imagen del objeto (sin fondo) como sprite que siempre mira a la cámara y flota,
+        // un anillo en el suelo y, en las armas, un haz de luz del color de la rareza
+        const arma = o.obj.tipo === "arma";
+        const color = arma ? colorObjeto(o.obj) : "#e2e8f0";
+        const sp = new THREE.Sprite(materialSprite(imagenObjeto(o.obj)));
+        const lado = arma ? 1.1 : 0.75, url = imagenObjeto(o.obj);
+        const info = (recortes as Record<string, { ancho: number; alto: number }>)[url.slice(url.lastIndexOf("/") + 1, url.lastIndexOf("."))];
+        const mx = info ? Math.max(info.ancho, info.alto) : 1;
+        sp.scale.set(lado * (info ? info.ancho / mx : 1), lado * (info ? info.alto / mx : 1), 1);
+        sp.position.y = 0.6;
+        g.add(sp);
+        const anillo = new THREE.Mesh(this.geoAnillo, materialColor(color, 0.55, false));
+        anillo.position.y = 0.04;
+        g.add(anillo);
+        if (arma) g.add(new THREE.Mesh(this.geoHaz, materialColor(color, 0.28, true)));
+        g.userData.sprite = sp;
+        g.userData.fase = Math.random() * 6;
         g.position.set(o.x, o.y, o.z);
         this.objetos.set(o.id, g);
         this.grupo.add(g);
@@ -82,14 +105,11 @@ export class VistaBotin {
         (g.userData.tapa as THREE.Object3D).rotation.x = c.abierto ? -1.9 : 0;
       }
     }
-    // los objetos giran y flotan; los lejanos no se dibujan
+    // los objetos flotan (cada uno con su fase); los lejanos no se dibujan
     for (const g of this.objetos.values()) {
-      const cerca = Math.hypot(camara.position.x - g.position.x, camara.position.z - g.position.z) < 90;
+      const cerca = Math.hypot(camara.position.x - g.position.x, camara.position.z - g.position.z) < 120;
       g.visible = cerca;
-      if (!cerca) continue;
-      const giro = g.userData.giro as THREE.Object3D;
-      giro.rotation.y = tiempo * 0.8 + g.position.x;
-      giro.position.y = (giro.position.y > 0.2 ? 0.35 : 0.12) + Math.sin(tiempo * 2 + g.position.z) * 0.04;
+      if (cerca) (g.userData.sprite as THREE.Sprite).position.y = 0.6 + Math.sin(tiempo * 2.2 + g.userData.fase) * 0.08;
     }
     this.matHerraje.emissiveIntensity = 0.5 + 0.3 * Math.sin(tiempo * 3);
   }
