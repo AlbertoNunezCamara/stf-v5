@@ -30,6 +30,7 @@ export class Hud {
   private ayuda: HTMLDivElement;
   private indic: HTMLDivElement;
   private feed: HTMLDivElement;
+  private equipo: HTMLDivElement;
 
   constructor(raiz: HTMLElement) {
     const div = (cls: string, html = "") => { const d = document.createElement("div"); d.className = cls; d.innerHTML = html; raiz.appendChild(d); return d; };
@@ -47,12 +48,14 @@ export class Hud {
     this.golpes = div("golpes");
     this.indic = div("indicacion");
     this.feed = div("feed-elim");
+    this.equipo = div("equipo");
+    this.equipo.style.display = "none";
     this.muerte = div("muerte", "");
     this.muerte.style.display = "none";
     this.ayuda = div("ayuda", "<b>WASD</b> moverse · <b>Shift</b> sprint · <b>Espacio</b> saltar · <b>Ctrl</b> agacharse<br>" +
       "<b>Q</b> muro · <b>Z</b> suelo · <b>C</b> rampa · <b>V</b> cono · <b>Clic derecho</b> (construyendo) cambiar material · <b>G</b> editar (clic en casillas, <b>G</b> confirma, <b>R</b> la deja entera)<br>" +
       "<b>Clic</b> disparar / pico · <b>Clic derecho</b> apuntar · <b>R</b> recargar · <b>E</b> recoger / abrir cofre · <b>F</b> pico · <b>1-5</b> o rueda casillas · <b>Tab</b> inventario<br>" +
-      "<b>F8</b> cámara libre (Espacio/Ctrl sube/baja) · <b>T</b> ir al siguiente spot · <b>P</b> reiniciar · <b>F3</b> datos · <b>Esc</b> soltar ratón");
+      "<b>F8</b> cámara libre (Espacio/Ctrl sube/baja) · <b>T</b> ir al siguiente spot · <b>P</b> reiniciar · <b>F2</b> solos/dúos · <b>F3</b> datos · <b>Esc</b> soltar ratón");
   }
 
   /** Mensaje de ayuda contextual en la parte baja de la pantalla ("" lo oculta). */
@@ -71,7 +74,15 @@ export class Hud {
     setTimeout(() => d.remove(), 900);
   }
 
-  /** Tormenta, vida y escudo. */
+  /** Panel del compañero en dúos (null lo oculta). */
+  companero(c: { nombre: string; vida: number; escudo: number; estado: string } | null) {
+    this.equipo.style.display = c ? "" : "none";
+    if (!c) return;
+    const html = `<div class="nombre">${c.nombre}<span>${c.estado}</span></div>` +
+      `<div class="mini escudo"><div style="width:${c.escudo}%"></div></div><div class="mini vida"><div style="width:${c.vida}%"></div></div>`;
+    if (this.equipo.innerHTML !== html) this.equipo.innerHTML = html;
+  }
+
   /** Mensaje final (eliminado o victoria); null lo oculta. */
   resultado(html: string | null) {
     this.muerte.style.display = html ? "" : "none";
@@ -88,7 +99,7 @@ export class Hud {
     setTimeout(() => d.remove(), 6000);
   }
 
-  partida(p: { vida: number; escudo: number; vivo: boolean; pos: { x: number; z: number } }, t: Tormenta, tiempo: number, camX: number, camZ: number, vivos = 1, kills = 0) {
+  partida(p: { vida: number; escudo: number; vivo: boolean; pos: { x: number; z: number } }, t: Tormenta, tiempo: number, camX: number, camZ: number, vivos = 1, kills = 0, surge = "") {
     this.vidaBarra.style.width = p.vida + "%";
     this.escudoBarra.style.width = p.escudo + "%";
     this.vidaTexto.textContent = String(Math.ceil(p.vida));
@@ -112,7 +123,7 @@ export class Hud {
     }
     this.infoTormenta.innerHTML = `<div>${linea}</div><div class="sub">${zona} · daño ${t.dano}/s · surge ${t.limiteSurge}</div>` +
       `<div class="sub">Tiempo de partida ${reloj(tiempo * ESCALA_RELOJ)}</div>` +
-      `<div class="vivos">👤 ${vivos} vivos · ✖ ${kills} eliminaciones</div>`;
+      `<div class="vivos">👤 ${vivos} vivos · ✖ ${kills} eliminaciones</div>` + surge;
   }
 
   alternarDepuracion() { this.verDep = !this.verDep; this.dep.style.display = this.verDep ? "" : "none"; }

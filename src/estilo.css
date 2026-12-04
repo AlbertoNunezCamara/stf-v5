@@ -115,3 +115,16 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1720; f
 .feed-elim .elim b { color: #ffd84a; }
 @keyframes elimEntra { from { opacity: 0; transform: translateY(8px); } }
 .info-tormenta .vivos { margin-top: 4px; font-weight: 700; }
+
+.info-tormenta .surge { margin-top: 4px; font-weight: 700; }
+.info-tormenta .surge.aviso { color: #ffd24a; }
+.info-tormenta .surge.activo { color: #ff6a6a; }
+.info-tormenta .surge .above { color: #7dff6a; }
+.info-tormenta .surge .below { color: #ff6a6a; }
+.equipo { position: absolute; left: 18px; top: 50%; transform: translateY(-50%); width: 190px; background: #0009; padding: 8px 10px; border-radius: 6px; }
+.equipo .nombre { font-weight: 700; font-size: 14px; margin-bottom: 5px; display: flex; justify-content: space-between; gap: 6px; }
+.equipo .nombre span { font-weight: 400; font-size: 12px; opacity: .85; }
+.equipo .mini { height: 6px; background: #ffffff22; border-radius: 2px; overflow: hidden; margin-top: 3px; }
+.equipo .mini div { height: 100%; }
+.equipo .mini.vida div { background: #3fd84a; }
+.equipo .mini.escudo div { background: #3aa0f0; }

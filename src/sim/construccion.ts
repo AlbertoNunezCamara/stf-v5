@@ -243,6 +243,9 @@ export class Construccion {
 
   ocupado(h: Hueco): boolean { return this.porHueco.has(claveHueco(h)); }
 
+  /** Pieza que ocupa ese hueco (si hay). */
+  piezaEn(h: Hueco): PiezaC | undefined { const id = this.porHueco.get(claveHueco(h)); return id === undefined ? undefined : this.piezas.get(id); }
+
   /** Hueco que corresponde a lo que el jugador apunta. */
   objetivo(tipo: TipoPieza, x: number, y: number, z: number, yaw: number, pitch: number): Hueco {
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw);

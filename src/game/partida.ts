@@ -33,7 +33,12 @@ import { Azar } from "../core/mates";
 import { PICO, nombreObjeto, IdMaterial, MATERIALES, rutaImagen, ARMAS } from "../data/objetos";
 import { Competidor, Ruido } from "../sim/competidor";
 import { CerebroBot, ContextoBot, utilParaBot } from "../ai/bot";
-import { BOTS, PERCEPCION } from "../data/bots";
+import { BOTS, PERCEPCION, REBOOT } from "../data/bots";
+import { Surge, margenSurge, SURGE_DANO } from "../sim/surge";
+import { Reboot, Furgoneta } from "../sim/reboot";
+import { VistaReboot } from "../render/reboot";
+import { Hueco } from "../sim/construccion";
+import { conocimientoDe, compenetracionDe, apuntarPartida } from "./progreso";
 
 /** Dirección de la mirada a partir de yaw y pitch (convenio del juego). */
 const dirDe = (yaw: number, pitch: number) => ({ x: -Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.cos(yaw) * Math.cos(pitch) });
@@ -70,6 +75,15 @@ export class Partida {
   private tPasos = 0;
   private ganador: Competidor | null = null;
   private caidas = new Map<string, number>();
+  private surge = new Surge();
+  private reboot: Reboot;
+  private vistaReboot: VistaReboot;
+  /** Formato: solos o dúos (F2 cambia y empieza otra partida). */
+  private duos = false;
+  private usandoVan = new Set<Competidor>();
+  /** El jugador mantiene E junto a la furgoneta este frame. */
+  private yoUsaVan = false;
+  private apuntada = false;
   private botin!: Botin;
   private vistaBotin?: VistaBotin;
   private proy = new Proyectiles();
@@ -97,6 +111,9 @@ export class Partida {
   constructor(private mundo: Mundo, private esc: Escena, private agua: Agua, private entrada: Entrada, private hud: Hud,
     mallas: { piezas: MallasPiezas; modelos: MallasModelos }) {
     this.destruccion = new Destruccion(mundo.piezas, mundo.colision);
+    this.reboot = new Reboot(mundo.colision, mundo.datos.json.spots);
+    this.vistaReboot = new VistaReboot(this.reboot);
+    esc.escena.add(this.vistaReboot.grupo);
     this.obra = new Construccion(mundo.colision);
     this.vistaObra = new VistaConstruccion(this.obra);
     this.roturas = new VistaRoturas(mallas.piezas, mallas.modelos);
@@ -119,7 +136,7 @@ export class Partida {
     this.yo = new Competidor(0, "Tú", this.jugador, null);
     this.competidores.push(this.yo);
     BOTS.forEach((b, i) => {
-      const c = new Competidor(i + 1, b.nombre, new Personaje(inicio.x, 0, inicio.z), b.stats);
+      const c = new Competidor(i + 1, b.nombre, new Personaje(inicio.x, 0, inicio.z), b.stats, b.personalidad);
       const modelo = new ModeloJugador({ piel: [0xd9a77e, 0xb5835a, 0x8d5a3b, 0xf0c8a0][i % 4], camiseta: b.camiseta, pantalon: b.pantalon, botas: 0x231f1c, pelo: b.pelo });
       const paracaidas = crearParacaidas();
       esc.escena.add(modelo.raiz, paracaidas);
@@ -143,7 +160,18 @@ export class Partida {
     const semilla = (Math.random() * 1e9) | 0;
     this.transporte = new Transporte(semilla);
     for (const c of this.competidores) c.reiniciar();
+    // equipos: en solos cada uno el suyo; en dúos, tú con el primer bot y el resto por parejas
+    const spots = this.mundo.datos.json.spots.map((s) => s.nombre);
+    this.competidores.forEach((c, i) => {
+      c.equipo = this.duos ? Math.floor(i / 2) : i;
+      c.companero = this.duos ? this.competidores[i ^ 1] ?? null : null;
+      c.compenetracion = c.companero ? compenetracionDe(c.nombre, c.companero.nombre) : 50;
+      c.conocimiento = conocimientoDe(c.nombre, spots);
+    });
     this.bots.forEach((b, i) => { b.cerebro = new CerebroBot(b.c, semilla + i + 1); });
+    this.surge = new Surge();
+    this.reboot.reiniciar();
+    this.apuntada = false;
     this.ruidos.length = 0;
     this.ganador = null;
     this.caidas.clear();
@@ -173,6 +201,7 @@ export class Partida {
       col, obra: this.obra, botin: this.botin, tormenta: this.tormenta, transporte: this.transporte,
       competidores: this.competidores, ruidos: this.ruidos, naturales: this.mundo.naturales as Map<number, IdMaterial>,
       spots: this.mundo.datos.json.spots, tiempo: this.tiempoPartida, caidas: this.caidas,
+      surge: { estado: this.surge.estado, limite: this.surge.limite }, reboot: this.reboot,
       rompible: (k) => {
         const pieza = col.cols[k].pieza;
         return Construccion.idDeColisionador(pieza) >= 0 || this.mundo.naturales.has(k) || (pieza >= 0 && this.destruccion.material(pieza) !== null);
@@ -198,8 +227,14 @@ export class Partida {
     if (acc.abrir && !acc.abrir.abierto) { this.botin.abrir(acc.abrir, this.az); this.oir("cofre", acc.abrir.x, acc.abrir.y, acc.abrir.z); }
     if (acc.recoger && this.botin.suelo.includes(acc.recoger)) this.recogerBot(c, acc.recoger);
     for (const o of [...this.botin.suelo]) if ((o.obj.tipo === "municion" || o.obj.tipo === "material") && Math.hypot(o.x - p.pos.x, o.y - p.pos.y, o.z - p.pos.z) < 1.3 && utilParaBot(c, o.obj)) this.recogerBot(c, o);
-    if (acc.construir) this.construirPieza(c, acc.construir, acc.yawObra ?? p.yaw);
-    const r = c.inv.paso(DT, { disparar: acc.disparar && !acc.construir, recargar: acc.recargar, moviendo: p.velocidadHorizontal > 1 || !p.enSuelo }, p);
+    if (acc.construir) this.construirPieza(c, acc.construir, acc.yawObra ?? p.yaw, acc.pitchObra);
+    if (acc.hueco) this.construirHueco(c, acc.hueco);
+    if (acc.editar) {
+      const pz = this.obra.piezas.get(acc.editar.id);
+      if (pz && this.competidores[pz.dueno]?.aliado(c) && pz.edicion !== acc.editar.e && !this.obra.editar(pz.id, acc.editar.e)) this.ruido(c, PERCEPCION.pico);
+    }
+    if (acc.usarVan) this.usandoVan.add(c);
+    const r = c.inv.paso(DT, { disparar: acc.disparar && !acc.construir && !acc.hueco, recargar: acc.recargar, moviendo: p.velocidadHorizontal > 1 || !p.enSuelo }, p);
     const ojo = { x: p.pos.x, y: p.pos.y + p.alturaOjos, z: p.pos.z }, dir = dirDe(p.yaw, p.pitch);
     if (r === "pico") { this.golpe(c, ojo, dir, PICO.alcance + 0.5); b.modelo.golpear(); }
     else if (r) this.dispararDesde(c, ojo, dir, r);
@@ -218,14 +253,20 @@ export class Partida {
   }
 
   /** Coloca una pieza de un competidor hacia donde mira (si tiene material y el hueco vale). */
-  private construirPieza(c: Competidor, tipo: TipoPieza, yaw: number): boolean {
+  private construirPieza(c: Competidor, tipo: TipoPieza, yaw: number, pitch = 0): boolean {
+    const p = c.p;
+    return this.construirHueco(c, this.obra.objetivo(tipo, p.pos.x, p.pos.y, p.pos.z, yaw, pitch));
+  }
+
+  /** Coloca una pieza de un competidor en un hueco concreto. */
+  private construirHueco(c: Competidor, h: Hueco): boolean {
     const mats = c.inv.materiales;
     if (mats[c.materialSel] < COSTE) {
       const otro = (["madera", "piedra", "metal"] as IdMaterial[]).find((m) => mats[m] >= COSTE);
       if (!otro) return false;
       c.materialSel = otro;
     }
-    const p = c.p, h = this.obra.objetivo(tipo, p.pos.x, p.pos.y, p.pos.z, yaw, 0);
+    const p = c.p;
     if (!this.obra.puedeColocar(h) || !this.obra.colocar(h, c.materialSel, c.id)) return false;
     mats[c.materialSel] -= COSTE;
     this.ruido(c, PERCEPCION.construir);
@@ -245,23 +286,71 @@ export class Partida {
     if (d < 140) this.sonido.tocar(s, d);
   }
 
-  /** Elimina a un competidor: suelta lo que lleva, suma la kill y comprueba si ya hay ganador. */
-  private eliminar(v: Competidor, por: Competidor | null) {
-    const vivos = this.competidores.filter((c) => c.vivo).length;
-    v.puesto = vivos + 1;
+  /** Equipos con alguien vivo o con opción de reboot (compañero vivo). */
+  private equiposVivos(): Set<number> {
+    return new Set(this.competidores.filter((c) => c.vivo).map((c) => c.equipo));
+  }
+
+  /** Elimina a un competidor: suelta lo que lleva (y su tarjeta en dúos), suma la kill y comprueba si ya hay ganador. */
+  private eliminar(v: Competidor, por: Competidor | null, motivo = "ha caído en la tormenta") {
     if (por && por !== v) por.kills++;
     const p = v.p;
+    if (v.tarjeta) v.tarjeta = null;   // la tarjeta que llevaba se pierde con él
     v.pertenencias().forEach((o, i) => {
       const a = (i / 6) * Math.PI * 2, r = 0.8 + (i % 2) * 0.5;
       this.botin.soltar(o, p.pos.x + Math.cos(a) * r, p.pos.y, p.pos.z + Math.sin(a) * r);
     });
     v.inv.casillas.fill(null);
-    this.hud.eliminacion(por && por !== v ? `<b>${por.nombre}</b> ha eliminado a <b>${v.nombre}</b>` : `<b>${v.nombre}</b> ha caído en la tormenta`,
-      por === this.yo || v === this.yo);
-    if (vivos === 1) {
-      this.ganador = this.competidores.find((c) => c.vivo) ?? null;
-      if (this.ganador) this.ganador.puesto = 1;
+    v.inv.materiales.madera = v.inv.materiales.piedra = v.inv.materiales.metal = 0;
+    v.objetivoActual = null;
+    if (v.companero?.vivo) this.reboot.soltarTarjeta(v, this.tiempoPartida);
+    this.hud.eliminacion(por && por !== v ? `<b>${por.nombre}</b> ha eliminado a <b>${v.nombre}</b>` : `<b>${v.nombre}</b> ${motivo}`,
+      por === this.yo || v === this.yo || v === this.yo.companero);
+    this.comprobarEquipos();
+  }
+
+  /** Puestos por equipo: un equipo queda fuera cuando no le queda nadie vivo. */
+  private comprobarEquipos() {
+    const vivos = this.equiposVivos();
+    for (const c of this.competidores) {
+      if (c.vivo || c.puesto) continue;
+      if (!vivos.has(c.equipo)) for (const d of this.competidores) if (d.equipo === c.equipo) d.puesto = vivos.size + 1;
     }
+    if (vivos.size === 1 && !this.ganador) {
+      this.ganador = this.competidores.find((c) => c.vivo) ?? null;
+      for (const c of this.competidores) if (this.ganador && c.equipo === this.ganador.equipo) c.puesto = 1;
+      this.apuntarProgreso();
+    }
+  }
+
+  /** Al acabar: sube el conocimiento de los spots donde cayó cada uno y la compenetración de los dúos. */
+  private apuntarProgreso() {
+    if (this.apuntada) return;
+    this.apuntada = true;
+    const caidas = this.competidores.filter((c) => c.spotCaida && c.spotCaida !== "-").map((c) => ({ jugador: c.nombre, spot: c.spotCaida }));
+    const duos: [string, string][] = this.duos ? this.competidores.filter((c, i) => i % 2 === 0 && c.companero).map((c) => [c.nombre, c.companero!.nombre]) : [];
+    apuntarPartida(caidas, duos);
+  }
+
+  /** Reaparece con el reboot: planeando sobre la furgoneta con 100 de madera, 2 escudos pequeños y un fusil común. */
+  private reaparecer(c: Competidor, f: Furgoneta) {
+    const p = c.p;
+    c.inv = new Inventario();
+    c.inv.recoger({ tipo: "arma", arma: "fusil", rareza: 0, balas: ARMAS.fusil.cargador[0] });
+    c.inv.recoger({ tipo: "cura", cura: "miniEscudo", cantidad: 2 });
+    c.inv.recoger({ tipo: "municion", municion: "mediana", cantidad: 60 });
+    c.inv.materiales.madera = 100;
+    c.inv.seleccionar(0);
+    c.puesto = 0; c.atacante = null; c.tDano = -99; c.relojTormenta = 0; c.aBordo = false; c.tarjeta = null;
+    p.vida = 100; p.escudo = 0;
+    p.pos.x = p.prev.x = f.x; p.pos.z = p.prev.z = f.z; p.pos.y = p.prev.y = f.y + REBOOT.alturaReaparicion;
+    p.vel.x = p.vel.y = p.vel.z = 0;
+    p.aire = "planeo";
+    const b = this.bots.find((b) => b.c === c);
+    if (b) b.cerebro = new CerebroBot(c, (Math.random() * 1e9) | 0);
+    if (c === this.yo) { if (this.editando) this.salirEdicion(false); this.modo = "armas"; }
+    this.hud.eliminacion(`<b>${c.nombre}</b> ha vuelto con el reboot`, c === this.yo || c === this.yo.companero);
+    this.oir("cofre", f.x, f.y, f.z);
   }
 
   /** Colocar piezas (turbo build con el clic mantenido) y marcar casillas al editar. Se llama una vez por frame. */
@@ -326,7 +415,7 @@ export class Partida {
   private entrarEdicion() {
     const { p, col } = this.piezaApuntada();
     if (!p) { this.hudInv.aviso(col >= 0 && this.mundo.colision.cols[col].pieza >= 0 ? "Solo puedes editar tus construcciones" : "Apunta a una de tus construcciones"); return; }
-    if (p.dueno !== 0) { this.hudInv.aviso("Solo puedes editar tus construcciones o las de tu equipo"); return; }
+    if (!this.competidores[p.dueno]?.aliado(this.yo)) { this.hudInv.aviso("Solo puedes editar tus construcciones o las de tu equipo"); return; }
     this.modoPrevio = this.modo === "construir" ? "construir" : "armas";
     this.modo = "editar";
     this.editando = { pieza: p, marcas: Array.isArray(p.edicion) ? 0 : p.edicion, camino: [], arrastre: null, ultima: -1 };
@@ -499,6 +588,7 @@ export class Partida {
     }
     if (e.pulsada("depuracion")) this.hud.alternarDepuracion();
     if (e.pulsada("reiniciar")) this.nuevaPartida();
+    if (e.pulsada("formato")) { this.duos = !this.duos; this.nuevaPartida(); this.hudInv.aviso(this.duos ? "Dúos: vas con " + this.yo.companero!.nombre : "Solos"); }
     if (e.pulsada("teletransporte") && !this.libre) {
       this.aBordo = false;
       this.jugador.aire = "no";
@@ -540,12 +630,18 @@ export class Partida {
     }
     // recoger / abrir cofres (munición y materiales se recogen solos al pasar por encima)
     let aviso = "";
+    this.yoUsaVan = false;
     if (enTierra) {
       const j = this.jugador;
       for (const o of [...this.botin.suelo]) if ((o.obj.tipo === "municion" || o.obj.tipo === "material") && Math.hypot(o.x - j.pos.x, o.y - j.pos.y, o.z - j.pos.z) < 1.3) this.recoger(o);
       const cofre = this.botin.cofreCercano(j.pos.x, j.pos.y, j.pos.z);
       const obj = cofre ? null : this.botin.cercano(j.pos.x, j.pos.y, j.pos.z);
-      if (cofre) {
+      const van = this.yo.tarjeta ? this.reboot.cercana(j.pos.x, j.pos.z) : null;
+      if (van && Reboot.distancia(van, j.pos.x, j.pos.z) < REBOOT.radio) {
+        aviso = van.usando === this.yo ? `Reapareciendo a <b>${this.yo.tarjeta!.nombre}</b>… ${Math.ceil(REBOOT.uso - van.progreso)} s`
+          : `Mantén <b>E</b> para reaparecer a <b>${this.yo.tarjeta!.nombre}</b>`;
+        if (e.mantenida("interactuar")) this.yoUsaVan = true;
+      } else if (cofre) {
         aviso = "Pulsa <b>E</b> para abrir el cofre";
         if (e.pulsada("interactuar")) { this.botin.abrir(cofre, this.az); this.sonido.tocar("cofre"); }
       } else if (obj) {
@@ -603,7 +699,8 @@ export class Partida {
       const accion = this.inv.paso(DT, { disparar, recargar: enTierra && this.modo === "armas" && e.pulsada("recargar") && n === 0, apuntar: this.apuntando, moviendo: this.jugador.velocidadHorizontal > 1 || !this.jugador.enSuelo }, this.jugador);
       if (accion === "pico") { this.golpePico(); this.modelo.golpear(); }
       else if (accion) this.disparar(accion);
-      this.proy.paso(DT, this.mundo.colision, this.competidores.filter((c) => c.enJuego).map((c) => c.p), this.impactos);
+      this.proy.paso(DT, this.mundo.colision, this.competidores.filter((c) => c.enJuego).map((c) => c.p), this.impactos,
+        this.duos ? (a, b) => !!this.porPersonaje.get(a)?.aliado(this.porPersonaje.get(b)!) : undefined);
       this.aplicarImpactos();
       this.tormenta.paso(DT);
       this.tiempoPartida += DT;
@@ -616,6 +713,22 @@ export class Partida {
         c.p.danar(this.tormenta.dano, true);
         if (c === this.yo) this.hud.golpe(this.tormenta.dano);
         if (!c.vivo) this.eliminar(c, null);
+      }
+      // surge: daño a los que van por debajo
+      if (!this.ganador) for (const v of this.surge.paso(DT, this.tormenta, this.competidores.map((c) => c.p))) {
+        const c = this.porPersonaje.get(v as Personaje)!;
+        if (c === this.yo) this.hud.golpe(SURGE_DANO);
+        if (!c.vivo) this.eliminar(c, null, "ha caído por el surge");
+      }
+      // reboot: tarjetas y furgonetas
+      if (this.yoUsaVan) this.usandoVan.add(this.yo);
+      for (const { quien, f } of this.reboot.paso(DT, this.tiempoPartida, this.competidores, (c) => this.usandoVan.has(c)))
+        if (!quien.vivo && !this.ganador) this.reaparecer(quien, f);
+      this.usandoVan.clear();
+      // spot en el que cae cada uno (para el conocimiento de spot)
+      for (const c of this.competidores) if (!c.spotCaida && c.enJuego && c.p.aire === "no") {
+        const s = this.mundo.datos.json.spots.find((s) => Math.max(Math.abs(s.x - c.p.pos.x), Math.abs(s.z - c.p.pos.z)) < s.mitad + 25);
+        c.spotCaida = s ? s.nombre : "-";
       }
       // pasos (los oyen los bots cercanos) y ruidos viejos fuera
       if ((this.tPasos -= DT) <= 0) {
@@ -662,7 +775,12 @@ export class Partida {
     this.construirYEditar(enTierra, dt);
     this.hudInv.mira(tipoMira, tipoMira === "escopeta" || tipoMira === "fusil" ? this.inv.dispersion() : 0, this.fov, window.innerHeight, dt);
     if (this.libre) this.camLibre.colocar(cam);
-    else this.camTP.colocar(cam, this.aBordo ? new THREE.Vector3(b.x, b.y - 2, b.z) : pv, this.jugador.alturaOjos, this.mundo.colision, dt);
+    else {
+      // eliminado en dúos: la cámara sigue al compañero
+      const comp = this.yo.companero;
+      const foco = !this.yo.vivo && comp?.enJuego ? (() => { const q = interpolar(comp.p, alfa); return new THREE.Vector3(q.x, q.y, q.z); })() : pv;
+      this.camTP.colocar(cam, this.aBordo ? new THREE.Vector3(b.x, b.y - 2, b.z) : foco, this.jugador.alturaOjos, this.mundo.colision, dt);
+    }
     this.esc.seguirSombras(this.libre ? cam.position.clone().add(new THREE.Vector3(0, 0, -40).applyEuler(cam.rotation)) : pv);
     this.agua.actualizar(this.tiempo);
     uViento.value = this.tiempo;
@@ -673,6 +791,7 @@ export class Partida {
     this.destruccion.rotasNaturales.length = 0;
     if (this.destruccion.rotas.length) { this.roturas.ocultar(this.destruccion.rotas); this.destruccion.rotas.length = 0; }
     this.vistaBotin!.actualizar(this.tiempo, cam);
+    this.vistaReboot.actualizar(this.tiempo);
     this.vistaProy.actualizar();
     for (const b of this.bots) {
       const c = b.c, q = c.p;
@@ -720,8 +839,23 @@ export class Partida {
 
     this.hud.actualizar(dt, this.jugador, this.libre, this.mundo, e.bloqueado || this.hudInv.abierto, this.esc.renderer.info.render);
     const vivos = this.competidores.filter((c) => c.vivo).length;
-    this.hud.partida(this.jugador, this.tormenta, this.tiempoPartida, cam.position.x, cam.position.z, vivos, this.yo.kills);
-    this.hud.resultado(this.ganador === this.yo ? "<b>¡Victoria!</b><span>Has ganado la partida · pulsa <b>P</b> para jugar otra vez</span>"
+    // surge: estado y above / below del jugador
+    let surge = "";
+    if (this.surge.estado !== "no" && this.yo.vivo) {
+      const m = margenSurge(this.competidores.map((c) => c.p), this.jugador, this.surge.limite);
+      const txt = m === Infinity ? "" : m >= 0 ? ` · <span class="above">above ${Math.round(m)}</span>` : ` · <span class="below">below ${Math.round(-m)}</span>`;
+      surge = `<div class="surge ${this.surge.estado}">${this.surge.estado === "activo" ? "SURGE ACTIVO" : "AVISO DE SURGE"} (${this.surge.limite})${txt}</div>`;
+    }
+    this.hud.partida(this.jugador, this.tormenta, this.tiempoPartida, cam.position.x, cam.position.z, vivos, this.yo.kills, surge);
+    const comp = this.yo.companero;
+    this.hud.companero(comp ? {
+      nombre: comp.nombre, vida: comp.p.vida, escudo: comp.p.escudo,
+      estado: comp.vivo ? (comp.aBordo ? "en el dirigible" : comp.tarjeta ? "lleva tu tarjeta" : "") : this.reboot.tarjetas.some((k) => k.de === comp) ? "tarjeta en el suelo" : comp.puesto ? "eliminado" : "esperando reboot",
+    } : null);
+    const ganamos = this.ganador !== null && this.ganador.aliado(this.yo);
+    const esperando = !this.yo.vivo && !this.yo.puesto && !!comp?.vivo;
+    this.hud.resultado(ganamos ? `<b>¡Victoria!</b><span>${this.duos ? "Habéis" : "Has"} ganado la partida · pulsa <b>P</b> para jugar otra vez</span>`
+      : esperando ? `<b>Has sido eliminado</b><span>${this.reboot.tarjetas.some((k) => k.de === this.yo) ? "Tu tarjeta está en el suelo: " + comp!.nombre + " puede recogerla" : comp!.tarjeta === this.yo ? comp!.nombre + " lleva tu tarjeta a una furgoneta" : "Sin tarjeta: sigues a " + comp!.nombre}</span>`
       : !this.yo.vivo ? `<b>Has sido eliminado</b><span>Puesto #${this.yo.puesto} · ${this.yo.kills} eliminaciones · pulsa <b>P</b> para jugar otra vez</span>` : null);
     this.hud.indicacion(this.aBordo
       ? (this.transporte.puedeSaltar ? "Pulsa <b>Espacio</b> para saltar del dirigible" : "Preparando el salto…")

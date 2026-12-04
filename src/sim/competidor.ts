@@ -2,7 +2,7 @@
 
 import { Personaje } from "./personaje";
 import { Inventario } from "./inventario";
-import { Stats } from "../data/bots";
+import { Stats, Personalidad } from "../data/bots";
 import { IdMaterial, Objeto, ARMAS } from "../data/objetos";
 
 /** Algo que se oye: disparos, construcciones, golpes de pico y pasos. */
@@ -19,8 +19,30 @@ export class Competidor {
   atacante: Competidor | null = null;
   tDano = -99;
   relojTormenta = 0;
+  /** Equipo (en solos, uno por jugador) y compañero en dúos. */
+  equipo: number;
+  companero: Competidor | null = null;
+  /** Compenetración con el compañero (0–100). */
+  compenetracion = 50;
+  /** Conocimiento de cada spot (0–100). */
+  conocimiento: Record<string, number> = {};
+  /** Rival con el que está peleando (lo ve el compañero: "comparten objetivo"). */
+  objetivoActual: Competidor | null = null;
+  /** Punto al que rota (el compañero rota al mismo). */
+  puntoRotacion: { x: number; z: number; fase: number } | null = null;
+  /** Tarjeta de reboot del compañero que lleva encima. */
+  tarjeta: Competidor | null = null;
+  /** Spot en el que cayó (para el conocimiento de spot). */
+  spotCaida = "";
+  /** Dónde piensa caer (en dúos, el compañero cae al lado). */
+  destinoCaida: { x: number; z: number } | null = null;
 
-  constructor(readonly id: number, readonly nombre: string, readonly p: Personaje, readonly stats: Stats | null) {}
+  constructor(readonly id: number, readonly nombre: string, readonly p: Personaje, readonly stats: Stats | null, readonly personalidad: Personalidad = "equilibrado") {
+    this.equipo = id;
+  }
+
+  /** Del mismo equipo (o él mismo). */
+  aliado(o: Competidor) { return o.equipo === this.equipo; }
 
   get esBot() { return this.stats !== null; }
   get vivo() { return this.p.vivo; }
@@ -36,10 +58,15 @@ export class Competidor {
     this.atacante = null;
     this.tDano = -99;
     this.relojTormenta = 0;
+    this.objetivoActual = null;
+    this.puntoRotacion = null;
+    this.tarjeta = null;
+    this.spotCaida = "";
+    this.destinoCaida = null;
     this.p.vida = 100;
     this.p.escudo = 0;
     this.p.aire = "no";
-    this.p.danoHecho = 0;
+    this.p.danoHecho = -30;   // todos empiezan «30 below» en el surge
     this.p.vel.x = this.p.vel.y = this.p.vel.z = 0;
   }
 

@@ -1,19 +1,22 @@
-// Cerebro de un bot (Hito 4): percepción (vista y oído), caída, loteo, farmeo, rotación con la tormenta,
-// combate con apuntado humano según sus stats y construcción defensiva y rampas. Sin gráficos.
+// Cerebro de un bot (Hitos 4 y 5): percepción (vista y oído), caída, loteo, farmeo, rotación con la tormenta y el surge,
+// combate con apuntado humano según sus stats, peleas de construcción (cajas, rampas, piece control, ediciones para
+// disparar), personalidad, errores según el nivel, conocimiento de spot y juego en dúo (reboot). Sin gráficos.
 // Produce cada tick lo mismo que el teclado y el ratón del humano: un Mando y unas órdenes.
 
 import { Azar, difAngulo, clamp } from "../core/mates";
 import { Mando, mandoVacio } from "../sim/personaje";
 import { MundoColision } from "../sim/colision";
-import { Construccion } from "../sim/construccion";
+import { Construccion, Hueco, PiezaC, cajaHueco } from "../sim/construccion";
 import { Botin, Cofre, ObjetoSuelo, BOTIN } from "../sim/botin";
 import { Tormenta } from "../sim/tormenta";
 import { Transporte } from "../sim/transporte";
 import { Competidor, Ruido } from "../sim/competidor";
 import { Spot } from "../world/datosMapa";
-import { TipoPieza, COSTE } from "../data/construccion";
+import { Reboot } from "../sim/reboot";
+import { EstadoSurge, margenSurge } from "../sim/surge";
+import { TipoPieza, COSTE, REJILLA } from "../data/construccion";
 import { Objeto, ARMAS, IdCura, IdMaterial, MATERIAL_MAX } from "../data/objetos";
-import { PERCEPCION as PER, COMBATE, lerpStat } from "../data/bots";
+import { PERCEPCION as PER, COMBATE, lerpStat, PERSONALIDADES, ERRORES, OBRA_BOT, REBOOT } from "../data/bots";
 import { FASES } from "../data/tormenta";
 
 /** Lo que el bot necesita del mundo (todo lo que podría saber un jugador; lo que ve lo filtra la percepción). */
@@ -32,6 +35,8 @@ export interface ContextoBot {
   caidas: Map<string, number>;
   /** Se puede romper con el pico (pieza del mapa, construcción o árbol/roca). */
   rompible(col: number): boolean;
+  surge: { estado: EstadoSurge; limite: number };
+  reboot: Reboot;
 }
 
 export interface AccionBot {
@@ -43,8 +48,15 @@ export interface AccionBot {
   abrir: Cofre | null;
   recoger: ObjetoSuelo | null;
   construir: TipoPieza | null;
-  /** Hacia dónde construye (si no, hacia donde mira). */
+  /** Hacia dónde construye (si no, hacia donde mira) y con qué inclinación (muros arriba, suelos abajo…). */
   yawObra: number | null;
+  pitchObra: number;
+  /** Pieza en un hueco concreto de la rejilla (cajas, tomar la pared del rival). */
+  hueco: Hueco | null;
+  /** Editar una pieza propia o del compañero (0 = dejarla entera). */
+  editar: { id: number; e: number } | null;
+  /** Usar la furgoneta de reboot (llevando la tarjeta del compañero). */
+  usarVan: boolean;
   saltarBus: boolean;
 }
 
@@ -52,12 +64,33 @@ type Tarea =
   | { tipo: "cofre"; c: Cofre; desde: number }
   | { tipo: "objeto"; o: ObjetoSuelo; desde: number }
   | { tipo: "farmear"; k: number; x: number; y: number; z: number; desde: number }
-  | { tipo: "ir"; x: number; y: number; z: number; motivo: "zona" | "ruido" | "pasear"; desde: number };
+  | { tipo: "ir"; x: number; y: number; z: number; motivo: "zona" | "ruido" | "pasear" | "companero" | "reboot" | "tarjeta"; desde: number };
 
 interface Recuerdo { x: number; y: number; z: number; t: number; visto: boolean; }
 
 /** Dirección "hacia delante" del convenio del juego (yaw 0 mira a −z). */
 export const yawHacia = (dx: number, dz: number) => Math.atan2(-dx, -dz);
+
+// ------------------------------------------------------------------ rejilla (cajas y ediciones)
+
+const W = REJILLA.lado, H = REJILLA.piso;
+/** Ediciones de muro para asomarse (bits: fila·3 + columna, filas desde arriba). */
+const PUERTA = (1 << 4) | (1 << 7), PUERTA_IZQ = (1 << 3) | (1 << 6), VENTANA_DER = 1 << 5;
+const nivelMuro = (y: number) => Math.floor((y - REJILLA.y0 + 1.2) / H);
+
+/** Muro del borde de la celda en la que se está, hacia (dx, dz). */
+export function muroHacia(x: number, y: number, z: number, dx: number, dz: number): Hueco {
+  const i = Math.floor(x / W), j = Math.floor(z / W), k = nivelMuro(y);
+  if (Math.abs(dx) > Math.abs(dz)) return dx > 0 ? { tipo: "muro", i: i + 1, j, k, eje: "z", dir: 1 } : { tipo: "muro", i, j, k, eje: "z", dir: 3 };
+  return dz > 0 ? { tipo: "muro", i, j: j + 1, k, eje: "x", dir: 0 } : { tipo: "muro", i, j, k, eje: "x", dir: 2 };
+}
+
+/** Caja: el muro hacia el rival, los dos lados, el de detrás y un cono de tejado. */
+function caja(x: number, y: number, z: number, dx: number, dz: number): Hueco[] {
+  const l = [muroHacia(x, y, z, dx, dz), muroHacia(x, y, z, dz, -dx), muroHacia(x, y, z, -dz, dx), muroHacia(x, y, z, -dx, -dz)];
+  l.push({ tipo: "cono", i: Math.floor(x / W), j: Math.floor(z / W), k: nivelMuro(y) + 1, eje: "x", dir: 0 });
+  return l;
+}
 
 function gauss(az: Azar): number {
   return Math.sqrt(-2 * Math.log(Math.max(1e-9, az.sig()))) * Math.cos(2 * Math.PI * az.sig());
@@ -86,7 +119,7 @@ export class CerebroBot {
   private tRuido = 0;
   private mem = new Map<Competidor, Recuerdo>();
   private vistos = new Map<Competidor, number>();   // desde cuándo lo ve sin interrupción
-  private modo: "mover" | "pelear" | "curar" = "mover";
+  private modo: "mover" | "pelear" | "curar" | "huir" = "mover";
   private objetivo: Competidor | null = null;
   private tarea: Tarea | null = null;
   private ignorados = new Set<number>();
@@ -113,18 +146,53 @@ export class CerebroBot {
   private tRodeo = 0;
   /** Para depurar: qué está haciendo. */
   estado = "dirigible";
+  // personalidad y errores
+  private per;
+  /** 0 = nunca falla, 1 = falla todo lo que puede (según la consistencia). */
+  private fallo: number;
+  /** Error de esta partida: rota tarde. */
+  private tarde: boolean;
+  /** Materiales que guarda para pelear (los malos no guardan: se quedan sin materiales). */
+  private reserva: number;
+  /** En esta pelea se sobreextiende (persigue de más y no se retira con poca vida). */
+  private sobreext = false;
+  /** Above (+) / below (−) en el surge. */
+  margen = Infinity;
+  // peleas de construcción
+  private cola: Hueco[] = [];
+  private peek: { id: number; fase: "editando" | "abierto"; t: number; desde: number; mal: boolean } | null = null;
+  private tPeek = 0;
+  private muroRival: { h: Hueco; id: number } | null = null;
+  private huir = 0;
+  // oído (para investigar y meterse en peleas ajenas)
+  private oido: { x: number; y: number; z: number; t: number; disparo: boolean } | null = null;
+  private tOidoDecidido = -1;
+  // dúos
+  private tSaltoComp = -1;
+  private siguiendo = false;
+  private kSpot = 20;
+  /** Progreso hacia la tarjeta o la furgoneta: si no se acerca en un rato, lo deja. */
+  private mejorD = Infinity;
+  private tMejor = 0;
+  private sinReboot = -99;
+  private tareaProgreso: Tarea | null = null;
 
   constructor(private c: Competidor, semilla: number) {
     this.az = new Azar(semilla);
     this.retardoSalto = this.az.rango(0, 2.5);
     this.tPensar = this.az.rango(0, 0.3);
+    this.per = PERSONALIDADES[c.personalidad];
+    this.fallo = (100 - (c.stats?.consistencia ?? 50)) / 100;
+    this.tarde = this.az.prob(ERRORES.rotacionTardia * this.fallo);
+    this.reserva = (c.stats?.consistencia ?? 50) >= 60 ? ERRORES.reservaMateriales : 0;
   }
 
   private get s() { return this.c.stats!; }
   private ojo() { const p = this.c.p; return { x: p.pos.x, y: p.pos.y + p.alturaOjos, z: p.pos.z }; }
 
   paso(ctx: ContextoBot, dt: number): AccionBot {
-    const a: AccionBot = { mando: mandoVacio(), disparar: false, recargar: false, casilla: null, abrir: null, recoger: null, construir: null, yawObra: null, saltarBus: false };
+    const a: AccionBot = { mando: mandoVacio(), disparar: false, recargar: false, casilla: null, abrir: null, recoger: null, construir: null, yawObra: null,
+      pitchObra: 0, hueco: null, editar: null, usarVan: false, saltarBus: false };
     const p = this.c.p;
     if (this.c.aBordo) { this.enDirigible(ctx, a); return a; }
     if (p.aire !== "no") { this.enAire(ctx, a, dt); return a; }
@@ -134,10 +202,22 @@ export class CerebroBot {
     this.tPensar -= dt;
     if (this.tPensar <= 0) { this.tPensar = lerpStat(COMBATE.pensar, this.s.decisiones) * this.az.rango(0.8, 1.2); this.pensar(ctx); }
     this.tConstruir -= dt;
+    this.tPeek -= dt;
+    if (this.peekPendiente !== null) { a.editar = { id: this.peekPendiente, e: 0 }; this.peekPendiente = null; }
 
     if (this.modo === "pelear" && this.objetivo) this.pelear(ctx, a, dt);
+    else if (this.modo === "huir" && this.objetivo) this.retirarse(ctx, a, dt);
     else if (this.modo === "curar") this.curar(a, dt);
     else this.moverTarea(ctx, a, dt);
+    // piezas en cola (cajas): una cada poco, según la stat de construcción
+    if (this.cola.length && this.tConstruir <= 0 && !a.construir && !a.editar) {
+      while (this.cola.length && ctx.obra.ocupado(this.cola[0])) this.cola.shift();
+      const h = this.cola.shift();
+      if (h && this.c.materiales >= COSTE) {
+        a.hueco = h; a.disparar = false;
+        this.tConstruir = lerpStat(OBRA_BOT.intervalo, this.s.build) * this.az.rango(0.85, 1.3);
+      } else this.cola.length = 0;
+    }
 
     a.mando.yaw = this.yaw;
     a.mando.pitch = this.pitch;
@@ -147,42 +227,75 @@ export class CerebroBot {
   // ------------------------------------------------------------------ dirigible y caída
 
   private enDirigible(ctx: ContextoBot, a: AccionBot) {
+    const comp = this.c.companero;
+    this.estado = "dirigible";
+    // con un compañero humano: salta cuando salta él y le sigue en el aire
+    if (comp && !comp.esBot && comp.vivo) {
+      if (comp.aBordo) { this.estado = "esperando a que salte el compañero"; return; }
+      if (this.tSaltoComp < 0) this.tSaltoComp = ctx.tiempo + this.az.rango(0.2, 1.6 - this.c.compenetracion / 100);
+      this.siguiendo = true;
+      a.saltarBus = ctx.tiempo >= this.tSaltoComp;
+      return;
+    }
+    // compañero bot que ya ha saltado: detrás de él
+    if (comp && comp.esBot && !comp.aBordo && comp.vivo) {
+      if (this.tSaltoComp < 0) this.tSaltoComp = ctx.tiempo + this.az.rango(0.1, 1.2 - this.c.compenetracion / 120);
+      if (!this.destino) this.destino = this.elegirCaida(ctx);
+      a.saltarBus = ctx.tiempo >= this.tSaltoComp;
+      return;
+    }
     if (!this.destino) this.destino = this.elegirCaida(ctx);
     const b = ctx.transporte.posicion();
     const d = Math.hypot(b.x - this.destino.x, b.z - this.destino.z);
     // salta cuando el destino está a tiro y el dirigible empieza a alejarse (o ya está muy cerca)
     if (ctx.transporte.puedeSaltar && ctx.transporte.t > this.retardoSalto && (d < 60 || (d > this.dBusPrevio && d < 190))) a.saltarBus = true;
     this.dBusPrevio = d;
-    this.estado = "dirigible";
   }
 
   private elegirCaida(ctx: ContextoBot): { x: number; z: number; cofre: Cofre | null } {
-    const t = ctx.transporte;
-    // spots a tiro de la ruta, con más peso los grandes
-    const cand = ctx.spots.map((s) => {
+    const t = ctx.transporte, comp = this.c.companero;
+    // en dúo, el segundo en decidir cae en el mismo spot que su compañero
+    const spotComp = comp?.destinoCaida
+      ? ctx.spots.reduce((m, s) => (Math.hypot(s.x - comp.destinoCaida!.x, s.z - comp.destinoCaida!.z) < Math.hypot(m.x - comp.destinoCaida!.x, m.z - comp.destinoCaida!.z) ? s : m))
+      : null;
+    // spots a tiro de la ruta, con más peso los grandes y los que mejor conoce
+    const cand = spotComp ? [{ s: spotComp, peso: 1 }] : ctx.spots.map((s) => {
       const vx = t.bx - t.ax, vz = t.bz - t.az, l2 = vx * vx + vz * vz;
       const u = clamp(((s.x - t.ax) * vx + (s.z - t.az) * vz) / l2, 0, 1);
       const dRuta = Math.hypot(s.x - (t.ax + u * vx), s.z - (t.az + u * vz));
       const ya = ctx.caidas.get(s.nombre) ?? 0;
-      return { s, peso: dRuta < 170 ? ((s.grande ? 1.8 : 1) * this.az.rango(0.3, 1)) / (1 + 1.5 * ya) : 0 };
+      const k = this.c.conocimiento[s.nombre] ?? 20;
+      // el dúo pesa como uno solo al repartirse
+      return { s, peso: dRuta < 170 ? ((s.grande ? 1.8 : 1) * (1 + k / 40) * this.az.rango(0.3, 1)) / (1 + 1.5 * ya) : 0 };
     }).filter((c) => c.peso > 0);
     const spot = cand.length ? cand.reduce((m, c) => (c.peso > m.peso ? c : m)).s : this.az.elegir(ctx.spots);
-    ctx.caidas.set(spot.nombre, (ctx.caidas.get(spot.nombre) ?? 0) + 1);
-    const cofres = ctx.botin.cofres.filter((c) => Math.max(Math.abs(c.x - spot.x), Math.abs(c.z - spot.z)) < spot.mitad + 2);
+    if (!spotComp) ctx.caidas.set(spot.nombre, (ctx.caidas.get(spot.nombre) ?? 0) + (comp ? 2 : 1));
+    this.kSpot = this.c.conocimiento[spot.nombre] ?? 20;
+    // cofre: uno distinto del del compañero (cuanto mejor conoce el spot, más cerca cae del cofre)
+    const cofres = ctx.botin.cofres.filter((c) => Math.max(Math.abs(c.x - spot.x), Math.abs(c.z - spot.z)) < spot.mitad + 2
+      && (!comp?.destinoCaida || Math.hypot(c.x - comp.destinoCaida.x, c.z - comp.destinoCaida.z) > 6));
     const cofre = cofres.length ? this.az.elegir(cofres) : null;
-    if (!cofre) return { x: spot.x + this.az.rango(-spot.mitad, spot.mitad) * 0.6, z: spot.z + this.az.rango(-spot.mitad, spot.mitad) * 0.6, cofre: null };
+    const fin = (d: { x: number; z: number; cofre: Cofre | null }) => { this.c.destinoCaida = { x: d.x, z: d.z }; return d; };
+    if (!cofre) return fin({ x: spot.x + this.az.rango(-spot.mitad, spot.mitad) * 0.6, z: spot.z + this.az.rango(-spot.mitad, spot.mitad) * 0.6, cofre: null });
     // aterrizar en un sitio abierto a la altura del cofre, cerca de él (no encima del tejado)
     const a0 = this.az.rango(0, Math.PI * 2);
-    for (const r of [4, 7, 10, 14]) for (let k = 0; k < 8; k++) {
+    const radios = this.kSpot > 60 ? [3, 5, 8, 12] : [4, 7, 10, 14];
+    for (const r of radios) for (let k = 0; k < 8; k++) {
       const a = a0 + (k * Math.PI) / 4, x = cofre.x + Math.cos(a) * r, z = cofre.z + Math.sin(a) * r;
       const y = ctx.col.superficie(x, z, 300);
-      if (Math.abs(y - cofre.y) < 1.2 && y > ctx.col.terreno.nivelAgua(x, z)) return { x, z, cofre };
+      if (Math.abs(y - cofre.y) < 1.2 && y > ctx.col.terreno.nivelAgua(x, z)) return fin({ x, z, cofre });
     }
-    return { x: cofre.x, z: cofre.z, cofre };
+    return fin({ x: cofre.x, z: cofre.z, cofre });
   }
 
   private enAire(ctx: ContextoBot, a: AccionBot, dt: number) {
-    const p = this.c.p, d = this.destino ?? { x: p.pos.x, z: p.pos.z, cofre: null };
+    const p = this.c.p, comp = this.c.companero;
+    if (this.siguiendo && comp && comp.vivo && !comp.aBordo) {
+      // detrás del compañero humano, a unos metros
+      const off = 7 + (100 - this.c.compenetracion) * 0.12;
+      this.destino = { x: comp.p.pos.x + off * Math.cos(this.c.id), z: comp.p.pos.z + off * Math.sin(this.c.id), cofre: null };
+    }
+    const d = this.destino ?? { x: p.pos.x, z: p.pos.z, cofre: null };
     const dx = d.x - p.pos.x, dz = d.z - p.pos.z, dist = Math.hypot(dx, dz);
     this.girarHacia(yawHacia(dx, dz), 0, 6, dt);
     a.mando.yaw = this.yaw;
@@ -198,7 +311,7 @@ export class CerebroBot {
   private percibir(ctx: ContextoBot) {
     const o = this.ojo(), yo = this.c;
     for (const otro of ctx.competidores) {
-      if (otro === yo || !otro.enJuego) { this.vistos.delete(otro); continue; }
+      if (otro.aliado(yo) || !otro.enJuego) { this.vistos.delete(otro); continue; }
       const q = otro.p.pos;
       const dx = q.x - o.x, dz = q.z - o.z, dy = q.y + 1.2 - o.y;
       const d = Math.hypot(dx, dy, dz);
@@ -218,9 +331,12 @@ export class CerebroBot {
     }
     // oído: disparos, construcciones, pico y pasos (posición aproximada)
     for (const r of ctx.ruidos) {
-      if (r.t <= this.tRuido || r.autor === yo || !r.autor.enJuego || this.vistos.has(r.autor)) continue;
+      if (r.t <= this.tRuido || r.autor.aliado(yo) || !r.autor.enJuego) continue;
       const d = Math.hypot(r.x - o.x, r.z - o.z);
       if (d > r.radio) continue;
+      if (!this.oido || r.t > this.oido.t + 0.5 || (r.radio >= PER.disparo && !this.oido.disparo))
+        this.oido = { x: r.x, y: r.y, z: r.z, t: r.t, disparo: r.radio >= PER.disparo };
+      if (this.vistos.has(r.autor)) continue;
       const e = d * 0.08;
       this.mem.set(r.autor, { x: r.x + this.az.rango(-e, e), y: r.y, z: r.z + this.az.rango(-e, e), t: ctx.tiempo, visto: false });
     }
@@ -235,31 +351,81 @@ export class CerebroBot {
   // ------------------------------------------------------------------ decisiones
 
   private pensar(ctx: ContextoBot) {
-    const yo = this.c, p = yo.p;
-    // enemigo: el visible más cercano; si no, el recuerdo más reciente
+    const yo = this.c, p = yo.p, comp = yo.companero, s = this.s;
+    // surge: los que van por debajo buscan daño; los que van sobrados se lo toman con calma
+    this.margen = ctx.surge.estado === "no" ? Infinity : margenSurge(ctx.competidores.map((c) => c.p), p, ctx.surge.limite);
+    // al principio (hasta que cierra la primera zona) se lotea y se evitan peleas lejanas: el surge las provoca después
+    const pronto = ctx.tormenta.estado === "previa" || ctx.tormenta.fase === 0;
+    let distPelea = this.per.distPelea * (pronto ? 0.5 : 1);
+    if (this.margen < 0) distPelea = Math.max(distPelea * 1.8, 70);
+    else if (this.margen < 40) distPelea *= 1.25;
+    // con el reboot del compañero pendiente se evitan peleas (salvo que le disparen o estén encima)
+    if (yo.tarjeta || (comp && !comp.vivo && ctx.reboot.tarjetas.some((k) => k.de === comp))) distPelea = Math.min(distPelea, 12);
+    // el compañero avisa de con quién pelea y de quién le dispara (más a menudo cuanto más compenetrados)
+    if (comp?.enJuego && Math.hypot(comp.p.pos.x - p.pos.x, comp.p.pos.z - p.pos.z) < 100 && this.az.prob(0.25 + yo.compenetracion / 130)) {
+      const o = comp.objetivoActual ?? (comp.tDano > ctx.tiempo - 2 ? comp.atacante : null);
+      if (o && o.enJuego && !o.aliado(yo) && !this.vistos.has(o))
+        this.mem.set(o, { x: o.p.pos.x + this.az.rango(-3, 3), y: o.p.pos.y, z: o.p.pos.z + this.az.rango(-3, 3), t: ctx.tiempo, visto: false });
+    }
+    // enemigo: el visible más cercano; si no, el recuerdo más reciente (y mejor el mismo que el compañero)
     let enemigo: Competidor | null = null, mejor = Infinity;
     for (const [o, m] of this.mem) {
-      const d = Math.hypot(m.x - p.pos.x, m.z - p.pos.z) + (this.vistos.has(o) ? 0 : 40) + (ctx.tiempo - m.t) * 10;
+      const d = Math.hypot(m.x - p.pos.x, m.z - p.pos.z) + (this.vistos.has(o) ? 0 : 40) + (ctx.tiempo - m.t) * 10 - (comp && o === comp.objetivoActual ? 20 : 0);
       if (d < mejor) { mejor = d; enemigo = o; }
     }
     const armado = yo.armaUsable("escopeta") >= 0 || yo.armaUsable("fusil") >= 0;
     const dEnemigo = enemigo ? Math.hypot(enemigo.p.pos.x - p.pos.x, enemigo.p.pos.z - p.pos.z) : Infinity;
+    // retirarse con poca vida (si sabe y no se está sobreextendiendo): caja y curarse, o salir corriendo
+    if (this.modo === "huir" && this.huir > 0) return;
+    if (this.modo === "pelear" && enemigo && p.vida + p.escudo < 50 && !this.sobreext && dEnemigo > 5 && this.curaUtil() >= 0
+      && this.az.prob(0.35 + s.decisiones / 200)) {
+      this.modo = "huir"; this.huir = 4; this.objetivo = enemigo; this.estado = "retirándose";
+      if (s.build >= 45 && yo.materiales >= 5 * COSTE && !this.encajado(ctx))
+        this.cola = caja(p.pos.x, p.pos.y, p.pos.z, enemigo.p.pos.x - p.pos.x, enemigo.p.pos.z - p.pos.z);
+      return;
+    }
     // sin arma solo se pelea a pico si le están pegando a bocajarro; si no, primero a lotear
     const aPico = !armado && dEnemigo < 3.5 && yo.tDano > ctx.tiempo - 1.5;
-    // pelea si está cerca, si ya estaba peleando con él o si le están disparando
+    // pelea si está a la distancia de su personalidad, si ya estaba peleando con él o si le están disparando
     const meDisparan = yo.tDano > ctx.tiempo - 3 && yo.atacante === enemigo;
-    const quiere = dEnemigo < COMBATE.distPelea || meDisparan || (this.modo === "pelear" && this.objetivo === enemigo && dEnemigo < COMBATE.distPelea * 1.6);
+    const persigue = this.per.persigue * (this.sobreext ? 2 : 1);
+    const quiere = dEnemigo < distPelea || meDisparan || (this.modo === "pelear" && this.objetivo === enemigo && dEnemigo < distPelea + persigue);
     if (enemigo && quiere && (armado || aPico)) {
-      this.modo = "pelear"; this.objetivo = enemigo; this.estado = "peleando con " + enemigo.nombre; return;
+      if (this.objetivo !== enemigo) { this.sobreext = this.az.prob(ERRORES.sobreextender * this.fallo); this.muroRival = null; }
+      this.modo = "pelear"; this.objetivo = enemigo; yo.objetivoActual = enemigo; this.estado = "peleando con " + enemigo.nombre; return;
     }
     this.objetivo = null;
+    yo.objetivoActual = null;
+    this.cerrarPeek();
     const ultimoPeligro = Math.max(yo.tDano, ...[...this.mem.values()].map((m) => m.t), -99);
-    if (this.curaUtil() >= 0 && ctx.tiempo - ultimoPeligro > 2.5 && !ctx.tormenta.fuera(p.pos.x, p.pos.z)) {
+    const resguardado = this.encajado(ctx) && ctx.tiempo - yo.tDano > 1.2;
+    if (this.curaUtil() >= 0 && (ctx.tiempo - ultimoPeligro > 2.5 || resguardado) && !ctx.tormenta.fuera(p.pos.x, p.pos.z)) {
       this.modo = "curar"; this.estado = "curándose"; return;
     }
     if (this.modo === "curar") this.c.inv.curando = 0;
     this.modo = "mover";
     this.tarea = this.elegirTarea(ctx);
+  }
+
+  /** Está metido en una caja (al menos tres muros alrededor). */
+  private encajado(ctx: ContextoBot): boolean {
+    const p = this.c.p;
+    let n = 0;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (ctx.obra.ocupado(muroHacia(p.pos.x, p.pos.y, p.pos.z, dx, dz))) n++;
+    return n >= 3;
+  }
+
+  /** La pieza es suya o de su compañero. */
+  private nuestra(ctx: ContextoBot, pz: PiezaC): boolean {
+    const d = ctx.competidores[pz.dueno];
+    return !!d && d.aliado(this.c);
+  }
+
+  /** Cierra la edición abierta para asomarse (la deja entera en el siguiente paso). */
+  private peekPendiente: number | null = null;
+  private cerrarPeek() {
+    if (this.peek && this.peek.fase === "abierto") this.peekPendiente = this.peek.id;
+    this.peek = null;
   }
 
   /** Casilla de la curación que conviene usar ahora (−1 si ninguna). */
@@ -282,21 +448,64 @@ export class CerebroBot {
     // rotación: zona segura siguiente, con más margen cuanto mejor rota
     const zona = t.estado === "final" ? t.actual : t.siguiente;
     const dZona = Math.hypot(p.pos.x - zona.x, p.pos.z - zona.z);
+    const comp = yo.companero;
     if (t.estado !== "previa" && dZona > zona.r * 0.8) {
       const necesita = (dZona - zona.r * 0.5) / 5.4;
-      const margen = 30 - this.s.rotacion * 0.2;
+      // margen: cuanto mejor rota, antes; los pasivos y rotadores, antes aún; los w-key, tarde; y alguno se despista
+      const margen = Math.max(0, 30 - this.s.rotacion * 0.2 + this.per.margenRotacion - (this.tarde ? 18 : 0));
       const queda = t.estado === "espera" ? t.restante + FASES[t.fase].cierre * 0.5 : t.estado === "cierre" ? t.restante * 0.5 : 0;
-      if (t.fuera(p.pos.x, p.pos.z) || queda < necesita + margen) {
+      // con el reboot pendiente solo rota si ya no queda tiempo (sin margen)
+      const reboot = !!yo.tarjeta || (comp && !comp.vivo && ctx.reboot.tarjetas.some((k) => k.de === comp));
+      if (t.fuera(p.pos.x, p.pos.z) || queda < necesita + (reboot ? 0 : margen)) {
         const ya = this.tarea?.tipo === "ir" && this.tarea.motivo === "zona" ? this.tarea : null;
         if (ya) return ya;
-        const k = (zona.r * this.az.rango(0.2, 0.55)) / Math.max(1, dZona);
-        const x = zona.x + (p.pos.x - zona.x) * k, z = zona.z + (p.pos.z - zona.z) * k;
         this.estado = "rotando";
+        // en dúo rotan al mismo punto (el que decide primero)
+        const suyo = comp?.enJuego && comp.puntoRotacion?.fase === t.fase ? comp.puntoRotacion : null;
+        let x: number, z: number;
+        if (suyo) { x = suyo.x + this.az.rango(-4, 4); z = suyo.z + this.az.rango(-4, 4); }
+        else {
+          const k = (zona.r * this.az.rango(0.2, 0.55)) / Math.max(1, dZona);
+          x = zona.x + (p.pos.x - zona.x) * k; z = zona.z + (p.pos.z - zona.z) * k;
+          yo.puntoRotacion = { x, z, fase: t.fase };
+        }
         return { tipo: "ir", x, y: ctx.col.superficie(x, z, 300), z, motivo: "zona", desde: ctx.tiempo };
       }
     }
-    // mantener la tarea de loteo/farmeo en curso si sigue valiendo
     const tt = this.tarea;
+    // reboot: con la tarjeta, a la furgoneta más cercana; con el compañero muerto, a por su tarjeta
+    const rebootPosible = ctx.tiempo - this.sinReboot > 25;
+    if (yo.tarjeta && rebootPosible) {
+      const f = ctx.reboot.cercana(p.pos.x, p.pos.z);
+      if (f) {
+        const q = Reboot.costado(f);
+        this.estado = "a la furgoneta";
+        return tt?.tipo === "ir" && tt.motivo === "reboot" ? tt : { tipo: "ir", x: q.x, y: f.y, z: q.z, motivo: "reboot", desde: ctx.tiempo };
+      }
+    }
+    if (comp && !comp.vivo && rebootPosible) {
+      const k = ctx.reboot.tarjetas.find((t) => t.de === comp);
+      if (k && Math.hypot(k.x - p.pos.x, k.z - p.pos.z) < 300) {
+        this.estado = "a por la tarjeta";
+        return tt?.tipo === "ir" && tt.motivo === "tarjeta" ? tt : { tipo: "ir", x: k.x, y: k.y, z: k.z, motivo: "tarjeta", desde: ctx.tiempo };
+      }
+    }
+    // reagruparse si el compañero se ha alejado (más pegados cuanto más compenetrados)
+    if (comp?.enJuego && Math.hypot(comp.p.pos.x - p.pos.x, comp.p.pos.z - p.pos.z) > 60 - yo.compenetracion * 0.4) {
+      this.estado = "con el compañero";
+      return { tipo: "ir", x: comp.p.pos.x, y: comp.p.pos.y, z: comp.p.pos.z, motivo: "companero", desde: ctx.tiempo };
+    }
+    // investigar lo que oye o meterse en una pelea ajena (según la personalidad; si va por debajo en el surge, más)
+    const armado = yo.armaUsable("fusil") >= 0 || yo.armaUsable("escopeta") >= 0;
+    const o = this.oido;
+    if (o && armado && o.t > this.tOidoDecidido && ctx.tiempo - o.t < 3 && p.vida + p.escudo > 60) {
+      this.tOidoDecidido = o.t;
+      const pronto = ctx.tormenta.estado === "previa" || ctx.tormenta.fase === 0;
+      const prob = (o.disparo ? this.per.terceros : this.per.investigar) * (this.margen < 0 ? 1.6 : 1) * (pronto ? 0.3 : 1);
+      if (this.az.prob(prob)) { this.estado = o.disparo ? "a la pelea" : "investigando"; return { tipo: "ir", x: o.x, y: o.y, z: o.z, motivo: "ruido", desde: ctx.tiempo }; }
+    }
+    if (tt?.tipo === "ir" && tt.motivo === "ruido" && Math.hypot(tt.x - p.pos.x, tt.z - p.pos.z) > 4 && ctx.tiempo - tt.desde < 20) return tt;
+    // mantener la tarea de loteo/farmeo en curso si sigue valiendo
     if (tt?.tipo === "cofre" && !tt.c.abierto && !this.ignorados.has(tt.c.id)) return tt;
     if (tt?.tipo === "objeto" && ctx.botin.suelo.includes(tt.o) && utilParaBot(yo, tt.o.obj)) return tt;
     if (tt?.tipo === "farmear" && ctx.col.cols[tt.k].y1 > -1e5 && yo.materiales < 300) return tt;
@@ -306,7 +515,7 @@ export class CerebroBot {
     if (quiereBotin) for (const c of ctx.botin.cofres) {
       if (c.abierto || this.ignorados.has(c.id)) continue;
       const d = Math.hypot(c.x - p.pos.x, c.z - p.pos.z) + Math.abs(c.y - p.pos.y) * 3;
-      if (d < 70 && d < dMejor) { dMejor = d; mejor = { tipo: "cofre", c, desde: ctx.tiempo }; }
+      if (d < 60 + this.kSpot * 0.4 && d < dMejor) { dMejor = d; mejor = { tipo: "cofre", c, desde: ctx.tiempo }; }
     }
     for (const o of ctx.botin.suelo) {
       if (this.ignorados.has(o.id) || !utilParaBot(yo, o.obj)) continue;
@@ -316,7 +525,7 @@ export class CerebroBot {
     }
     if (mejor) { this.estado = "loteando"; return mejor; }
     // farmear si va corto de materiales
-    if (yo.materiales < 150) {
+    if (yo.materiales < 90 + this.reserva * 2) {
       const r = 35, cols = ctx.col.consultar(p.pos.x - r, p.pos.z - r, p.pos.x + r, p.pos.z + r);
       let k = -1, dk = Infinity;
       for (const i of cols) {
@@ -329,7 +538,7 @@ export class CerebroBot {
       if (k >= 0) { const c = ctx.col.cols[k]; this.estado = "farmeando"; return { tipo: "farmear", k, x: c.cx, y: c.y0, z: c.cz, desde: ctx.tiempo }; }
     }
     // ir a por lo que ha oído (si va armado) o pasear hacia dentro de la zona
-    if (tt?.tipo === "ir" && tt.motivo !== "zona" && Math.hypot(tt.x - p.pos.x, tt.z - p.pos.z) > 4) return tt;
+    if (tt?.tipo === "ir" && tt.motivo === "pasear" && Math.hypot(tt.x - p.pos.x, tt.z - p.pos.z) > 4) return tt;
     const zr = zona.r * 0.6, a = this.az.rango(0, Math.PI * 2), rr = Math.sqrt(this.az.sig()) * zr;
     const x = zona.x + Math.cos(a) * rr, z = zona.z + Math.sin(a) * rr;
     this.estado = "posicionándose";
@@ -349,8 +558,9 @@ export class CerebroBot {
   private moverTarea(ctx: ContextoBot, a: AccionBot, dt: number) {
     const t = this.tarea, p = this.c.p;
     if (!t) { this.girarHacia(this.yaw + 0.5, 0, 1, dt); this.estado = "mirando"; return; }
-    this.estado = t.tipo === "cofre" || t.tipo === "objeto" ? "loteando" : t.tipo === "farmear" ? "farmeando" : t.motivo === "zona" ? "rotando" : "posicionándose";
-    if (ctx.tiempo - t.desde > 28) {   // no hay manera de llegar: a otra cosa
+    this.estado = t.tipo === "cofre" || t.tipo === "objeto" ? "loteando" : t.tipo === "farmear" ? "farmeando"
+      : ({ zona: "rotando", ruido: "investigando", pasear: "posicionándose", companero: "con el compañero", reboot: "a la furgoneta", tarjeta: "a por la tarjeta" } as const)[t.motivo];
+    if (ctx.tiempo - t.desde > (t.tipo === "ir" && (t.motivo === "reboot" || t.motivo === "tarjeta") ? 90 : 28)) {   // no hay manera de llegar: a otra cosa
       if (t.tipo === "cofre") this.ignorados.add(t.c.id);
       else if (t.tipo === "objeto") this.ignorados.add(t.o.id);
       else if (t.tipo === "farmear") this.ignorados.add(-t.k - 1);
@@ -374,10 +584,33 @@ export class CerebroBot {
         this.girarHacia(yawHacia(c.cx - o.x, c.cz - o.z), Math.atan2(Math.min(c.y1, p.pos.y + 1.2) - o.y, dh + 0.5), 8, dt);
         a.disparar = true;
       } else this.irA(ctx, a, c.cx, c.y0, c.cz, dt, true);
+    } else if ((t.motivo === "reboot" || t.motivo === "tarjeta") && this.sinProgreso(ctx, Math.hypot(t.x - p.pos.x, t.y - p.pos.y, t.z - p.pos.z))) {
+      this.sinReboot = ctx.tiempo; this.tarea = null; this.tPensar = 0;   // no hay manera de llegar: lo intentará más tarde
+    } else if (t.motivo === "reboot") {
+      if (!this.c.tarjeta) { this.tarea = null; this.tPensar = 0; return; }
+      const f = ctx.reboot.cercana(p.pos.x, p.pos.z);
+      if (f && Reboot.distancia(f, p.pos.x, p.pos.z) < REBOOT.radio * 0.7) {
+        a.usarVan = true;
+        this.girarHacia(this.yaw + 1.2, 0, 2, dt);   // vigilando mientras tanto
+        this.estado = "reapareciendo al compañero";
+      } else this.irA(ctx, a, t.x, t.y, t.z, dt, true);
+    } else if (t.motivo === "tarjeta") {
+      if (this.c.tarjeta || !ctx.reboot.tarjetas.some((k) => k.de === this.c.companero)) { this.tarea = null; this.tPensar = 0; return; }
+      this.irA(ctx, a, t.x, t.y, t.z, dt, true);
+    } else if (t.motivo === "companero") {
+      const comp = this.c.companero;
+      if (!comp?.enJuego || Math.hypot(comp.p.pos.x - p.pos.x, comp.p.pos.z - p.pos.z) < 10) { this.tarea = null; this.tPensar = 0; return; }
+      this.irA(ctx, a, comp.p.pos.x, comp.p.pos.y, comp.p.pos.z, dt, true);
     } else {
       if (Math.hypot(t.x - p.pos.x, t.z - p.pos.z) < 3.5) { this.tarea = null; this.tPensar = 0; return; }
       this.irA(ctx, a, t.x, t.y, t.z, dt, t.motivo !== "ruido");
     }
+  }
+
+  /** Lleva 12 s sin acercarse 2 m a donde va. */
+  private sinProgreso(ctx: ContextoBot, d: number): boolean {
+    if (this.tarea !== this.tareaProgreso || d < this.mejorD - 2) { this.tareaProgreso = this.tarea; this.mejorD = d; this.tMejor = ctx.tiempo; return false; }
+    return d > 2.5 && ctx.tiempo - this.tMejor > 12;
   }
 
   /** Andar hacia un punto: subir rompiendo techos o con rampas, bajar rompiendo el suelo, y salir de atascos. */
@@ -393,7 +626,7 @@ export class CerebroBot {
       // está encima: si hay techo, romperlo; si no, rampa
       const techo = ctx.col.techo(p.pos.x, p.pos.z, p.pos.y + 1.9);
       if (techo < p.pos.y + 4.6) { a.casilla = -1; pitchObj = 1.35; a.disparar = true; m.adelante = 0; }
-      else if (this.c.materiales >= COSTE && this.tConstruir <= 0) { a.construir = "rampa"; a.yawObra = yawObj; this.tConstruir = 0.5; }
+      else if (this.c.materiales >= COSTE + (this.modo === "pelear" ? 0 : this.reserva) && this.tConstruir <= 0) { a.construir = "rampa"; a.yawObra = yawObj; this.tConstruir = 0.5; }
     } else if (dy < -2.4 && dh < 2.2) {
       // está debajo: romper el suelo
       a.casilla = -1; pitchObj = -1.4; a.disparar = true; m.adelante = 0.2;
@@ -407,7 +640,7 @@ export class CerebroBot {
       this.atasco = movido < 0.5 && dh > 1.5 && m.adelante > 0.5 ? this.atasco + 1 : 0;
       this.refX = p.pos.x; this.refZ = p.pos.z;
       // atascado de verdad: rodear (de lado, y si sigue, en cualquier dirección)
-      if (this.atasco >= 4 && this.tRodeo <= 0) {
+      if (this.atasco >= (this.kSpot > 60 ? 3 : 4) && this.tRodeo <= 0) {
         this.rodeoYaw = yawObj + (this.atasco >= 7 ? this.az.rango(-Math.PI, Math.PI) : (this.az.prob(0.5) ? 1 : -1) * Math.PI / 2);
         this.tRodeo = this.az.rango(1.2, 2.5);
       }
@@ -419,7 +652,7 @@ export class CerebroBot {
       let r = ctx.col.rayo(o.x, p.pos.y + 1.1, o.z, fx, 0, fz, 2.6), alto = true;
       if (!(r.col >= 0 && ctx.rompible(r.col))) { r = ctx.col.rayo(o.x, p.pos.y + 0.45, o.z, fx, 0, fz, 2.6); alto = false; }
       if (r.col >= 0 && ctx.rompible(r.col)) { a.casilla = -1; a.disparar = true; this.pitch = alto ? -0.25 : -0.65; }
-      else if (this.atasco >= 3 && this.c.materiales >= COSTE && this.tConstruir <= 0 && dy > 0.8) { a.construir = "rampa"; a.yawObra = yawObj; this.tConstruir = 0.6; }
+      else if (this.atasco >= 3 && this.c.materiales >= COSTE + this.reserva && this.tConstruir <= 0 && dy > 0.8) { a.construir = "rampa"; a.yawObra = yawObj; this.tConstruir = 0.6; }
     }
   }
 
@@ -470,20 +703,28 @@ export class CerebroBot {
     const yawObj = yawHacia(dxa, dza), pitchObj = Math.atan2(dya, Math.hypot(dxa, dza));
     this.girarHacia(yawObj + this.errYaw, pitchObj + this.errPitch, lerpStat(COMBATE.giro, s.aim), dt);
 
-    // disparar: viéndole, tras el tiempo de reacción y con la mira casi encima
+    // piece control: ¿hay una pieza del rival entre los dos? se dispara a ella y, cuando cae, se ocupa el hueco
+    const romper = this.controlPiezas(ctx, a, ojo, tx, ty, tz, d, visible);
+    // disparar: viéndole, tras el tiempo de reacción y con la mira casi encima (o a su pieza)
     const reaccion = lerpStat(COMBATE.reaccion, s.decisiones);
     const desde = this.vistos.get(o) ?? Infinity;
     const encima = Math.abs(difAngulo(this.yaw, yawObj + this.errYaw)) < 0.05 && Math.abs(this.pitch - pitchObj - this.errPitch) < 0.05;
-    if (visible && ctx.tiempo - desde > reaccion && encima && (!datos || d < datos.alcance * 0.9)) {
+    if (((visible && ctx.tiempo - desde > reaccion) || romper) && encima && (!datos || d < datos.alcance * 0.9) && this.peek?.fase !== "editando") {
       a.disparar = datos?.automatica ? true : !this.pulsoPrevio;
     }
     if (!datos && d < 2.4) a.disparar = !this.pulsoPrevio;   // a pico
     this.pulsoPrevio = a.disparar;
     if (!visible && arma?.tipo === "arma" && datos && arma.balas < datos.cargador[arma.rareza] * 0.5) a.recargar = true;
 
+    // ediciones para disparar: con la caja hecha y el rival al otro lado, abrir una puerta en el muro, disparar y cerrarla
+    this.asomarse(ctx, a, dt, tx, tz, d, visible, rec.t);
+    const quieto = this.peek !== null || (!visible && this.encajado(ctx));
+
     // moverse: distancia según el arma, de lado y saltando algo
     const m = a.mando;
-    if (visible) {
+    if (quieto) {
+      m.adelante = 0; m.derecha = 0;
+    } else if (visible) {
       const pref = !datos ? 1 : datos.perdigones > 1 ? 3.5 : 22;
       m.adelante = d > pref + 4 ? 1 : d < pref - 6 ? -1 : 0;
       this.tLateral -= dt;
@@ -491,7 +732,7 @@ export class CerebroBot {
       m.derecha = this.lateral;
       m.saltar = d < 12 && this.az.prob(0.006);
       m.sprint = !datos && d > 4;
-    } else {
+    } else if (!romper) {
       // perdido de vista: ir a donde estaba (con el arma en la mano)
       const dh = Math.hypot(tx - p.pos.x, tz - p.pos.z);
       if (dh < 2.5) { this.mem.delete(o); this.objetivo = null; this.modo = "mover"; this.tPensar = 0; return; }
@@ -501,21 +742,104 @@ export class CerebroBot {
       this.yaw = guardaYaw + difAngulo(guardaYaw, this.yaw); this.pitch = guardaPitch + (this.pitch - guardaPitch);
     }
 
-    // construir para defenderse cuando le dan, y rampas si el rival está más alto
-    if (this.tConstruir <= 0 && yo.materiales >= COSTE) {
+    // construir: caja si le dan (los buenos), muro o rampa si no; rampas con muro delante si el rival está más alto
+    if (this.tConstruir <= 0 && !this.cola.length && !this.peek && yo.materiales >= COSTE && !a.hueco) {
       const dano = yo.tDano > ctx.tiempo - 0.5 && yo.atacante;
-      if (dano && this.az.prob(0.25 + s.build / 160)) {
+      const enc = this.encajado(ctx);
+      if (dano && s.build >= 55 && !enc && yo.materiales >= 5 * COSTE && this.az.prob(0.3 + s.build / 220)) {
+        const at = yo.atacante!;
+        this.cola = caja(p.pos.x, p.pos.y, p.pos.z, at.p.pos.x - p.pos.x, at.p.pos.z - p.pos.z);
+        this.estado = "caja contra " + at.nombre;
+      } else if (dano && !enc && this.az.prob(0.25 + s.build / 160)) {
         const at = yo.atacante!;
         a.construir = this.piezaDefensa++ % 2 === 0 ? "muro" : "rampa";
         a.yawObra = yawHacia(at.p.pos.x - p.pos.x, at.p.pos.z - p.pos.z);
         a.disparar = false;
         this.tConstruir = lerpStat(COMBATE.construirCada, s.build);
-      } else if (ty - p.pos.y > 2.6 && d < 30 && this.az.prob(0.3 + s.build / 200)) {
-        a.construir = "rampa";
+      } else if (ty - p.pos.y > 2.6 && d < 30 && !enc && this.az.prob(0.3 + s.build / 200)) {
+        // rampa hacia él, y de vez en cuando un muro delante de la rampa para cubrirse al subir
+        const muro = s.build >= 50 && this.piezaDefensa++ % 3 === 2;
+        a.construir = muro ? "muro" : "rampa";
         a.yawObra = yawHacia(tx - p.pos.x, tz - p.pos.z);
+        a.pitchObra = muro ? 0.8 : 0;
         m.adelante = 1;
-        this.tConstruir = lerpStat(COMBATE.construirCada, s.build) * 0.8;
+        this.tConstruir = lerpStat(OBRA_BOT.intervalo, s.build) * 2;
       }
     }
+  }
+
+  /** Piece control: si una pieza del rival tapa la línea, se le dispara; al caer, se pone una propia en su hueco. Devuelve si está tirando su pieza. */
+  private controlPiezas(ctx: ContextoBot, a: AccionBot, ojo: { x: number; y: number; z: number }, tx: number, ty: number, tz: number, d: number, visible: boolean): boolean {
+    const s = this.s, yo = this.c;
+    if (s.build < 45 || d > 25) { this.muroRival = null; return false; }
+    const mr = this.muroRival;
+    if (mr && !ctx.obra.piezas.has(mr.id)) {
+      // rota: a por su hueco (con la pieza propia, que luego se edita para disparar)
+      const c = cajaHueco(mr.h), cx = (c[0] + c[3]) / 2, cz = (c[2] + c[5]) / 2;
+      if (!ctx.obra.ocupado(mr.h) && Math.hypot(cx - yo.p.pos.x, cz - yo.p.pos.z) < 7 && yo.materiales >= COSTE && this.az.prob(0.3 + s.build / 150)) {
+        a.hueco = mr.h; a.disparar = false;
+        this.tConstruir = lerpStat(OBRA_BOT.intervalo, s.build);
+        this.estado = "tomando la pared";
+      }
+      this.muroRival = null;
+      return false;
+    }
+    if (visible) return false;
+    const dx = tx - ojo.x, dy = ty + 1.2 - ojo.y, dz = tz - ojo.z, l = Math.hypot(dx, dy, dz);
+    const r = ctx.col.rayo(ojo.x, ojo.y, ojo.z, dx / l, dy / l, dz / l, l);
+    if (r.col < 0) return false;
+    const id = Construccion.idDeColisionador(ctx.col.cols[r.col].pieza);
+    const pz = id >= 0 ? ctx.obra.piezas.get(id) : undefined;
+    if (!pz || this.nuestra(ctx, pz)) return false;
+    this.muroRival = { h: { ...pz.hueco }, id };
+    return true;
+  }
+
+  /** Ediciones para disparar: abre una puerta en su muro hacia el rival, se asoma un rato y la cierra (o al recibir daño). */
+  private asomarse(ctx: ContextoBot, a: AccionBot, dt: number, tx: number, tz: number, d: number, visible: boolean, tVisto: number) {
+    const yo = this.c, p = yo.p, s = this.s;
+    if (this.peek) {
+      const pk = this.peek;
+      if (!ctx.obra.piezas.has(pk.id)) { this.peek = null; return; }
+      pk.t -= dt;
+      if (pk.fase === "editando") {
+        a.disparar = false;
+        if (pk.t <= 0) {
+          // mala edición: otra forma (la puerta a un lado o una ventanita) que deja peor ángulo
+          a.editar = { id: pk.id, e: pk.mal ? this.az.elegir([PUERTA_IZQ, VENTANA_DER]) : PUERTA };
+          pk.fase = "abierto"; pk.t = lerpStat(OBRA_BOT.asomarse, s.edit) * this.az.rango(0.8, 1.2);
+          this.estado = "asomándose";
+        }
+      } else if (pk.t <= 0 || (yo.tDano > pk.desde && yo.tDano > ctx.tiempo - 0.15)) {
+        a.editar = { id: pk.id, e: 0 };   // cerrar
+        this.peek = null;
+        this.tPeek = this.az.rango(0.5, 1.5);
+      }
+      return;
+    }
+    if (this.tPeek > 0 || s.edit < 25 || visible || d > 45 || ctx.tiempo - tVisto > 4) return;
+    const pz = ctx.obra.piezaEn(muroHacia(p.pos.x, p.pos.y, p.pos.z, tx - p.pos.x, tz - p.pos.z));
+    if (!pz || pz.progreso < 1 || !this.nuestra(ctx, pz) || pz.edicion !== 0) return;
+    const mal = this.az.prob(ERRORES.edicion * (100 - s.edit) / 100);
+    const lenta = mal && this.az.prob(0.5);
+    this.peek = { id: pz.id, fase: "editando", t: lerpStat(OBRA_BOT.tiempoEdicion, s.edit) * (lenta ? 2.2 : 1), desde: ctx.tiempo, mal: mal && !lenta };
+  }
+
+  // ------------------------------------------------------------------ retirarse
+
+  private retirarse(ctx: ContextoBot, a: AccionBot, dt: number) {
+    const p = this.c.p, o = this.objetivo!;
+    this.huir -= dt;
+    if (this.huir <= 0 || !o.enJuego || this.encajado(ctx)) { this.huir = 0; this.modo = "mover"; this.tPensar = 0; return; }
+    if (this.cola.length) {   // haciéndose la caja: quieto, mirando al rival
+      this.girarHacia(yawHacia(o.p.pos.x - p.pos.x, o.p.pos.z - p.pos.z), 0, 8, dt);
+      return;
+    }
+    // sin caja: correr en dirección contraria (hacia la zona si puede)
+    const t = ctx.tormenta, z = t.estado === "final" ? t.actual : t.siguiente;
+    let dx = p.pos.x - o.p.pos.x, dz = p.pos.z - o.p.pos.z;
+    const l = Math.hypot(dx, dz) || 1, lz = Math.hypot(z.x - p.pos.x, z.z - p.pos.z) || 1;
+    dx = dx / l + (z.x - p.pos.x) / lz * 0.5; dz = dz / l + (z.z - p.pos.z) / lz * 0.5;
+    this.irA(ctx, a, p.pos.x + dx * 20, p.pos.y, p.pos.z + dz * 20, dt, true);
   }
 }

@@ -47,3 +47,15 @@ export class Surge {
     return debajo;
   }
 }
+
+/**
+ * Above / below de un jugador (sección 5): positivo = a salvo por ese margen; negativo = en peligro, le falta eso.
+ * Se ordena a los vivos por daño hecho; los L primeros están a salvo.
+ */
+export function margenSurge(jugadores: Participante[], j: Participante, limite: number): number {
+  const vivos = jugadores.filter((x) => x.vivo).sort((a, b) => b.danoHecho - a.danoHecho);
+  if (vivos.length <= limite) return Infinity;
+  const i = vivos.indexOf(j);
+  if (i < 0) return Infinity;
+  return i < limite ? j.danoHecho - vivos[limite].danoHecho : -(vivos[limite - 1].danoHecho - j.danoHecho);
+}

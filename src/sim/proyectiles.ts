@@ -28,7 +28,7 @@ export class Proyectiles {
     this.lista.push({ x: ox, y: oy, z: oz, dx, dy, dz, vel, resto: alcance, dano, cabeza, estructura, dueno });
   }
 
-  paso(dt: number, col: MundoColision, jugadores: Personaje[], impactos: Impacto[]) {
+  paso(dt: number, col: MundoColision, jugadores: Personaje[], impactos: Impacto[], aliados?: (a: Personaje, b: Personaje) => boolean) {
     for (let i = this.lista.length - 1; i >= 0; i--) {
       const b = this.lista[i];
       const tramo = Math.min(b.vel * dt, b.resto);
@@ -36,7 +36,7 @@ export class Proyectiles {
       const r = col.rayo(b.x, b.y, b.z, b.dx, b.dy, b.dz, tramo);
       let mejorT = r.t, mejor: Impacto | null = null;
       for (const p of jugadores) {
-        if (p === b.dueno || !p.vivo) continue;
+        if (p === b.dueno || !p.vivo || (aliados && aliados(p, b.dueno))) continue;
         const t = this.contra(b, p, mejorT);
         if (t) { mejorT = t.t; mejor = { tipo: "jugador", p, x: b.x + b.dx * t.t, y: b.y + b.dy * t.t, z: b.z + b.dz * t.t, dano: t.cabeza ? b.dano * b.cabeza : b.dano, cabeza: t.cabeza, dueno: b.dueno }; }
       }
