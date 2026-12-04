@@ -7,19 +7,19 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1720; f
 #carga .barra { width: 360px; height: 6px; background: #ffffff22; border-radius: 3px; overflow: hidden; }
 #carga-barra { width: 0%; height: 100%; background: #4fb3ff; transition: width .2s; }
 #hud { position: fixed; inset: 0; pointer-events: none; color: #fff; z-index: 5; }
-.depuracion { position: absolute; top: 12px; left: 12px; font: 13px/1.5 Consolas, monospace; background: #0008; padding: 8px 12px; border-radius: 6px; white-space: pre; }
-.ayuda { position: absolute; bottom: 12px; left: 12px; font-size: 13px; background: #0008; padding: 8px 12px; border-radius: 6px; line-height: 1.6; }
+.depuracion { position: absolute; top: 190px; left: 12px; font: 13px/1.5 Consolas, monospace; background: #0008; padding: 8px 12px; border-radius: 6px; white-space: pre; }
+.ayuda { position: absolute; bottom: 86px; left: 12px; max-width: 62%; font-size: 13px; background: #0008; padding: 8px 12px; border-radius: 6px; line-height: 1.6; }
 .ayuda b { color: #ffd34f; }
 .mira { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1.5px #0009; }
 .aviso-clic { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); font-size: 18px; background: #000a; padding: 10px 18px; border-radius: 8px; }
 .zona { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); font-size: 22px; font-weight: 700; text-shadow: 0 2px 6px #000; opacity: 0; transition: opacity .6s; }
 
 /* --- partida: tormenta, vida y escudo --- */
-.info-tormenta { position: absolute; top: 12px; right: 12px; text-align: right; font-size: 15px; background: #0009; padding: 8px 14px; border-radius: 6px; line-height: 1.5; }
+.info-tormenta { position: absolute; top: 222px; right: 12px; text-align: right; font-size: 15px; background: #0009; padding: 8px 14px; border-radius: 6px; line-height: 1.5; }
 .info-tormenta .sub { font-size: 13px; opacity: .85; }
 .info-tormenta b { color: #d9b3ff; }
 .info-tormenta .cerrando { color: #ff8cf0; }
-.barras { position: absolute; bottom: 22px; left: 50%; transform: translateX(-50%); width: 340px; display: flex; flex-direction: column; gap: 5px; }
+.barras { position: absolute; bottom: 22px; left: 22px; width: 300px; display: flex; flex-direction: column; gap: 5px; }
 .barra-fila { display: flex; align-items: center; gap: 8px; }
 .barra { flex: 1; height: 16px; background: #0009; border: 2px solid #000a; border-radius: 3px; overflow: hidden; transform: skewX(-12deg); }
 .barra .relleno { height: 100%; transition: width .15s; }
@@ -121,14 +121,15 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1720; f
 .info-tormenta .surge.activo { color: #ff6a6a; }
 .info-tormenta .surge .above { color: #7dff6a; }
 .info-tormenta .surge .below { color: #ff6a6a; }
-.equipo { position: absolute; left: 18px; top: 50%; transform: translateY(-50%); width: 190px; background: #0009; padding: 8px 10px; border-radius: 6px; }
+.equipo { position: absolute; left: 12px; top: 12px; width: 220px; background: #0009; padding: 8px 10px; border-radius: 6px; display: flex; flex-direction: column; gap: 8px; }
+.equipo .miembro.seguido .nombre { color: #ffd84a; }
 .equipo .nombre { font-weight: 700; font-size: 14px; margin-bottom: 5px; display: flex; justify-content: space-between; gap: 6px; }
 .equipo .nombre span { font-weight: 400; font-size: 12px; opacity: .85; }
 .equipo .mini { height: 6px; background: #ffffff22; border-radius: 2px; overflow: hidden; margin-top: 3px; }
 .equipo .mini div { height: 100%; }
 .equipo .mini.vida div { background: #3fd84a; }
 .equipo .mini.escudo div { background: #3aa0f0; }
-.boton-controles { position: absolute; left: 12px; top: 50%; pointer-events: auto; cursor: pointer; background: #000a; color: #fff; border: 1px solid #ffffff55; border-radius: 6px; padding: 8px 14px; font: inherit; font-size: 14px; font-weight: 700; }
+.boton-controles { position: absolute; left: 12px; top: 40%; pointer-events: auto; cursor: pointer; background: #000a; color: #fff; border: 1px solid #ffffff55; border-radius: 6px; padding: 8px 14px; font: inherit; font-size: 14px; font-weight: 700; }
 .boton-controles:hover { background: #1d2a40; }
 .panel-controles { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: auto; background: rgba(12, 18, 30, 0.95); border-radius: 14px; padding: 16px 22px; width: 560px; max-height: 86vh; display: flex; flex-direction: column; z-index: 20; box-shadow: 0 10px 40px #000a; }
 .panel-controles .cabecera { display: flex; justify-content: space-between; align-items: center; }
@@ -150,3 +151,41 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1720; f
 .panel-controles .nota b { color: #ffd34f; }
 .panel-controles .pie { display: flex; justify-content: space-between; margin-top: 10px; }
 .panel-controles .pie .principal { background: #2f7fd8; border-color: #2f7fd8; padding: 6px 18px; }
+/* Hito 6: minimapa, avisos, PTS, modo coach y clasificación */
+.minimapa { position: absolute; top: 12px; right: 12px; width: 200px; height: 200px; border: 2px solid #000a; border-radius: 6px; box-shadow: 0 2px 8px #0008; }
+.minimapa.grande { top: 50%; right: 50%; width: 560px; height: 560px; transform: translate(50%, -50%); z-index: 8; }
+.anuncio { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); font-size: 26px; font-weight: 800; text-align: center; text-shadow: 0 2px 6px #000; background: #000a; padding: 8px 22px; border-radius: 8px; opacity: 0; transition: opacity .5s; white-space: nowrap; }
+.anuncio small { display: block; font-size: 15px; font-weight: 600; opacity: .9; }
+.anuncio.rojo, .anuncio .rojo { color: #ff6a6a; }
+.pts { position: absolute; bottom: 22px; left: 50%; transform: translateX(-50%); font-size: 15px; background: #000a; padding: 6px 16px; border-radius: 6px; text-align: center; }
+.pts b { font-size: 22px; color: #ffd84a; }
+.barra-coach { position: absolute; bottom: 64px; left: 50%; transform: translateX(-50%); font-size: 14px; background: #0b2a4acc; border: 1px solid #4fb3ff88; padding: 6px 16px; border-radius: 6px; white-space: nowrap; }
+.barra-coach b { color: #ffd84a; }
+.panel-coach { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: auto; background: rgba(12, 18, 30, 0.95); border-radius: 14px; padding: 16px 22px; max-height: 88vh; overflow: auto; z-index: 20; box-shadow: 0 10px 40px #000a; font-size: 14px; }
+.panel-coach h2 { margin: 4px 0 6px; font-size: 20px; }
+.panel-coach .sub { opacity: .75; font-size: 12px; }
+.panel-ordenes { width: 760px; }
+.cuerpo-ordenes { display: flex; gap: 18px; }
+.cuerpo-ordenes .col { flex: 1; }
+.mapa-ordenes { width: 300px; height: 300px; border-radius: 6px; cursor: crosshair; display: block; }
+.titulo-orden { font-weight: 700; margin: 10px 0 4px; }
+.titulo-orden small { font-weight: 400; opacity: .7; }
+.fila-botones { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.boton-orden, .pestana { background: #ffffff14; color: #fff; border: 1px solid #ffffff33; border-radius: 6px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+.boton-orden:hover, .pestana:hover { background: #ffffff28; }
+.boton-orden.activo, .pestana.activo { background: #2a7fd4; border-color: #8fd0ff; }
+.boton-listo { margin-top: 12px; background: #2a7fd4; color: #fff; border: 0; border-radius: 6px; padding: 7px 18px; font: inherit; font-weight: 700; cursor: pointer; }
+.obediencia { margin-top: 8px; line-height: 1.6; }
+.obediencia .miembro { margin-bottom: 6px; }
+.obediencia .si { color: #7dff6a; font-weight: 700; }
+.obediencia .no { color: #ff6a6a; font-weight: 700; }
+.panel-clasif { width: 820px; }
+.pestanas { display: flex; gap: 6px; margin-bottom: 8px; }
+.panel-clasif table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 8px; }
+.panel-clasif th, .panel-clasif td { padding: 3px 6px; text-align: right; border-bottom: 1px solid #ffffff14; }
+.panel-clasif th:nth-child(-n+2), .panel-clasif td:nth-child(-n+2) { text-align: left; }
+.panel-clasif tr.mio td { background: #2a7fd433; color: #ffd84a; }
+.panel-clasif tr.fuera td { opacity: .6; }
+.progreso-sim { margin-top: 10px; }
+.barra-sim { height: 8px; background: #ffffff22; border-radius: 4px; overflow: hidden; margin-top: 4px; }
+.barra-sim div { height: 100%; background: #4fb3ff; transition: width .3s; }

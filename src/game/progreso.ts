@@ -3,7 +3,7 @@
 
 const CLAVE = "stf5_progreso";
 
-interface Progreso {
+export interface Progreso {
   /** jugador → spot → 0..100 */
   conocimiento: Record<string, Record<string, number>>;
   /** "a|b" (nombres ordenados) → 0..100 */
@@ -48,3 +48,9 @@ export function apuntarPartida(caidas: { jugador: string; spot: string }[], duos
   for (const [a, b] of duos) datos.compenetracion[par(a, b)] = Math.min(100, compenetracionDe(a, b) + 4);
   guardar();
 }
+
+/** Copia de todo el progreso (para pasárselo a la simulación rápida, que corre en un Worker sin localStorage). */
+export function copiaProgreso(): Progreso { return JSON.parse(JSON.stringify(datos)); }
+
+/** Sustituye el progreso en memoria (en el Worker, con la copia que le manda la página). */
+export function fijarProgreso(p: Progreso) { datos.conocimiento = p.conocimiento; datos.compenetracion = p.compenetracion; }

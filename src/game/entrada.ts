@@ -6,7 +6,8 @@ export type Accion =
   | "camaraLibre" | "subir" | "bajar" | "teletransporte" | "depuracion" | "reiniciar" | "formato" | "torneo" | "controles"
   | "disparar" | "recargar" | "interactuar" | "pico" | "casilla1" | "casilla2" | "casilla3" | "casilla4" | "casilla5"
   | "siguiente" | "anterior" | "inventario" | "apuntar"
-  | "muro" | "suelo" | "rampa" | "cono" | "editar";
+  | "muro" | "suelo" | "rampa" | "cono" | "editar"
+  | "coach" | "vistaCoach" | "jugadorSiguiente" | "jugadorAnterior" | "velocidad" | "ordenes" | "clasificacion" | "minimapa";
 
 /** Códigos: los de KeyboardEvent.code, "Raton0".."Raton4" y "RuedaArriba" / "RuedaAbajo". */
 export const CONTROLES_POR_DEFECTO: Record<Accion, string[]> = {
@@ -36,6 +37,8 @@ export const CONTROLES_POR_DEFECTO: Record<Accion, string[]> = {
   inventario: ["Tab", "KeyI"],
   apuntar: ["Raton2"],
   muro: ["KeyQ"], suelo: ["KeyZ"], rampa: ["KeyC"], cono: ["KeyV"], editar: ["KeyG"],
+  coach: ["F6"], vistaCoach: ["F7"], jugadorSiguiente: ["ArrowRight"], jugadorAnterior: ["ArrowLeft"], velocidad: ["KeyX"],
+  ordenes: ["KeyO"], clasificacion: ["KeyL"], minimapa: ["KeyM"],
 };
 
 export const NOMBRE_ACCION: Record<Accion, string> = {
@@ -46,6 +49,8 @@ export const NOMBRE_ACCION: Record<Accion, string> = {
   casilla1: "Casilla 1", casilla2: "Casilla 2", casilla3: "Casilla 3", casilla4: "Casilla 4", casilla5: "Casilla 5",
   siguiente: "Casilla siguiente", anterior: "Casilla anterior", inventario: "Inventario", apuntar: "Apuntar (en construcción: cambiar material)",
   muro: "Construir muro", suelo: "Construir suelo", rampa: "Construir rampa", cono: "Construir cono", editar: "Editar",
+  coach: "Modo coach / modo jugador", vistaCoach: "Coach: cambiar de cámara", jugadorSiguiente: "Coach: siguiente jugador", jugadorAnterior: "Coach: jugador anterior",
+  velocidad: "Coach: velocidad x1 / x2 / x4", ordenes: "Coach: órdenes", clasificacion: "Clasificación y estadísticas", minimapa: "Minimapa grande",
 };
 
 const CLAVE_GUARDADO = "stf5_controles";

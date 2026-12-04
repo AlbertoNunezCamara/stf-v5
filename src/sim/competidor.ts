@@ -4,6 +4,7 @@ import { Personaje } from "./personaje";
 import { Inventario } from "./inventario";
 import { Stats, Personalidad } from "../data/bots";
 import { IdMaterial, Objeto, ARMAS } from "../data/objetos";
+import { Ordenes, ClaveOrden } from "./ordenes";
 
 /** Algo que se oye: disparos, construcciones, golpes de pico y pasos. */
 export interface Ruido { x: number; y: number; z: number; radio: number; autor: Competidor; t: number; }
@@ -36,6 +37,13 @@ export class Competidor {
   spotCaida = "";
   /** Dónde piensa caer (en dúos, el compañero cae al lado). */
   destinoCaida: { x: number; z: number } | null = null;
+  /** Estadísticas de la partida (sección 14): daño hecho, daño de surge recibido y materiales gastados. */
+  marcador = { dano: 0, danoSurge: 0, materiales: 0 };
+  /** Disciplina (0–100): cuánto hace caso al coach. */
+  disciplina = 70;
+  /** Órdenes del coach (solo el equipo entrenado) y si obedece cada una. */
+  ordenes: Ordenes | null = null;
+  obedece: Record<ClaveOrden, boolean> = { caida: true, actitud: true, rotar: true, prioridad: true, reagrupar: true, evitarSurge: true };
 
   constructor(readonly id: number, readonly nombre: string, readonly p: Personaje, readonly stats: Stats | null, readonly personalidad: Personalidad = "equilibrado") {
     this.equipo = id;
@@ -63,6 +71,7 @@ export class Competidor {
     this.tarjeta = null;
     this.spotCaida = "";
     this.destinoCaida = null;
+    this.marcador = { dano: 0, danoSurge: 0, materiales: 0 };
     this.p.vida = 100;
     this.p.escudo = 0;
     this.p.aire = "no";

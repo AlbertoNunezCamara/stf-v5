@@ -1,5 +1,6 @@
-// HUD del Hito 1: mira, nombre de la zona al entrar, ayuda de controles y datos de depuración.
-// (El HUD completo de partida llega en el Hito 6.)
+// HUD de partida (sección 13): arriba a la izquierda el equipo, arriba en el centro los avisos, arriba a la derecha
+// el minimapa y debajo la información de partida y el surge, abajo en el centro las eliminaciones y los PTS,
+// abajo a la izquierda vida y escudo, abajo a la derecha el inventario (inventarioHud). Y la ayuda de controles.
 
 import { Personaje } from "../sim/personaje";
 import { Mundo } from "../world/mundo";
@@ -15,7 +16,7 @@ export class Hud {
   private zona: HTMLDivElement;
   private aviso: HTMLDivElement;
   private mira: HTMLDivElement;
-  private verDep = true;
+  private verDep = false;
   private fps = 60;
   private zonaActual = "";
   private tZona = 0;
@@ -33,11 +34,15 @@ export class Hud {
   private indic: HTMLDivElement;
   private feed: HTMLDivElement;
   private equipo: HTMLDivElement;
+  private anuncioDiv: HTMLDivElement;
+  private tAnuncio = 0;
+  private ptsDiv: HTMLDivElement;
 
   constructor(raiz: HTMLElement) {
     const div = (cls: string, html = "") => { const d = document.createElement("div"); d.className = cls; d.innerHTML = html; raiz.appendChild(d); return d; };
     this.mira = div("mira");
     this.dep = div("depuracion");
+    this.dep.style.display = "none";
     this.zona = div("zona");
     this.aviso = div("aviso-clic", "Haz clic para jugar");
     this.velo = div("velo-tormenta");
@@ -52,6 +57,8 @@ export class Hud {
     this.feed = div("feed-elim");
     this.equipo = div("equipo");
     this.equipo.style.display = "none";
+    this.anuncioDiv = div("anuncio");
+    this.ptsDiv = div("pts");
     this.muerte = div("muerte", "");
     this.muerte.style.display = "none";
     this.ayuda = div("ayuda");
@@ -70,7 +77,20 @@ export class Hud {
       `<b>${mov.length === 4 ? mov : (["adelante", "izquierda", "atras", "derecha"] as Accion[]).map(t).join(" ")}</b> moverse · ${b("sprint")} sprint · ${b("saltar")} saltar · ${b("agachar")} agacharse<br>` +
       `${b("muro")} muro · ${b("suelo")} suelo · ${b("rampa")} rampa · ${b("cono")} cono · ${b("apuntar")} (construyendo) cambiar material · ${b("editar")} editar (clic en casillas, ${b("editar")} confirma, ${b("recargar")} la deja entera)<br>` +
       `${b("disparar")} disparar / pico · ${b("apuntar")} apuntar · ${b("recargar")} recargar · ${b("interactuar")} recoger / abrir cofre · ${b("pico")} pico · <b>${casillas}</b>, ${b("siguiente")} y ${b("anterior")} casillas · ${b("inventario")} inventario<br>` +
-      `${b("camaraLibre")} cámara libre (${b("subir")} / ${b("bajar")} sube y baja) · ${b("teletransporte")} ir al siguiente spot · ${b("reiniciar")} reiniciar · ${b("formato")} solos/dúos · ${b("torneo")} tipo de torneo · ${b("depuracion")} datos · ${b("controles")} controles · <b>Esc</b> soltar ratón`;
+      `${b("camaraLibre")} cámara libre (${b("subir")} / ${b("bajar")} sube y baja) · ${b("teletransporte")} ir al siguiente spot · ${b("reiniciar")} siguiente partida · ${b("formato")} solos/dúos · ${b("torneo")} tipo de torneo · ${b("depuracion")} datos · ${b("controles")} controles · <b>Esc</b> soltar ratón<br>` +
+      `${b("clasificacion")} clasificación y estadísticas · ${b("minimapa")} minimapa grande · ${b("coach")} <b>modo coach</b>: ${b("ordenes")} órdenes · ${b("vistaCoach")} cámara · ${b("jugadorAnterior")} ${b("jugadorSiguiente")} jugador · ${b("velocidad")} velocidad`;
+  }
+
+  /** Aviso grande arriba en el centro (cambio de fase, surge) durante unos segundos. */
+  anuncio(html: string, s = 4) {
+    this.anuncioDiv.innerHTML = html;
+    this.tAnuncio = s;
+  }
+
+  /** PTS del torneo en directo (abajo en el centro); "" lo oculta. */
+  pts(html: string) {
+    this.ptsDiv.style.display = html ? "" : "none";
+    if (html && this.ptsDiv.innerHTML !== html) this.ptsDiv.innerHTML = html;
   }
 
   /** Qué hace el botón "⚙ Controles". */
@@ -92,12 +112,11 @@ export class Hud {
     setTimeout(() => d.remove(), 900);
   }
 
-  /** Panel del compañero en dúos (null lo oculta). */
-  companero(c: { nombre: string; vida: number; escudo: number; estado: string } | null) {
-    this.equipo.style.display = c ? "" : "none";
-    if (!c) return;
-    const html = `<div class="nombre">${c.nombre}<span>${c.estado}</span></div>` +
-      `<div class="mini escudo"><div style="width:${c.escudo}%"></div></div><div class="mini vida"><div style="width:${c.vida}%"></div></div>`;
+  /** Información del equipo arriba a la izquierda: vida, escudo, nombre, kills y estado de cada uno ([] lo oculta). */
+  miembros(l: { nombre: string; vida: number; escudo: number; kills: number; estado: string; seguido?: boolean }[]) {
+    this.equipo.style.display = l.length ? "" : "none";
+    const html = l.map((c) => `<div class="miembro${c.seguido ? " seguido" : ""}"><div class="nombre">${c.nombre}<span>✖ ${c.kills}${c.estado ? " · " + c.estado : ""}</span></div>` +
+      `<div class="mini escudo"><div style="width:${c.escudo}%"></div></div><div class="mini vida"><div style="width:${c.vida}%"></div></div></div>`).join("");
     if (this.equipo.innerHTML !== html) this.equipo.innerHTML = html;
   }
 
@@ -146,9 +165,15 @@ export class Hud {
 
   alternarDepuracion() { this.verDep = !this.verDep; this.dep.style.display = this.verDep ? "" : "none"; }
 
+  /** Con el modo coach no hay mira ni clic para jugar. */
+  coach = false;
+
   actualizar(dt: number, p: Personaje, libre: boolean, mundo: Mundo, bloqueado: boolean, info: { calls: number; triangles: number }) {
     this.fps += (1 / Math.max(dt, 1e-4) - this.fps) * 0.05;
     this.aviso.style.display = bloqueado ? "none" : "";
+    this.aviso.textContent = this.coach ? "Haz clic para mover la cámara con el ratón" : "Haz clic para jugar";
+    this.tAnuncio -= dt;
+    this.anuncioDiv.style.opacity = this.tAnuncio > 0 ? "1" : "0";
     this.ayuda.style.display = bloqueado ? "none" : "";
     this.botonControles.style.display = bloqueado ? "none" : "";   // los controles se ven solo con el juego en pausa
     this.mira.style.display = "none";   // la mira la dibuja el HUD del inventario según el objeto
