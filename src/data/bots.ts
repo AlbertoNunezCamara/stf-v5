@@ -19,12 +19,13 @@ export const PERSONALIDADES: Record<Personalidad, {
   margenRotacion: number; // s de más (o de menos) con que rota
   persigue: number;       // m que persigue a un rival que se le escapa
   terceros: number;       // probabilidad de meterse en una pelea ajena (third party)
+  riesgo: number;         // puntos de torneo que suma (o resta) a lo que cree que vale una pelea
 }> = {
-  wkey: { nombre: "W-key", distPelea: 70, investigar: 0.8, margenRotacion: -6, persigue: 60, terceros: 0.9 },
-  fragger: { nombre: "Fragger", distPelea: 52, investigar: 0.55, margenRotacion: 0, persigue: 40, terceros: 0.7 },
-  equilibrado: { nombre: "Equilibrado", distPelea: 38, investigar: 0.3, margenRotacion: 8, persigue: 25, terceros: 0.4 },
-  rotador: { nombre: "Rotador", distPelea: 28, investigar: 0.15, margenRotacion: 20, persigue: 14, terceros: 0.25 },
-  pasivo: { nombre: "Pasivo / surge", distPelea: 20, investigar: 0.05, margenRotacion: 25, persigue: 8, terceros: 0.1 },
+  wkey: { nombre: "W-key", distPelea: 70, investigar: 0.8, margenRotacion: -6, persigue: 60, terceros: 0.9, riesgo: 1.5 },
+  fragger: { nombre: "Fragger", distPelea: 52, investigar: 0.55, margenRotacion: 0, persigue: 40, terceros: 0.7, riesgo: 0.8 },
+  equilibrado: { nombre: "Equilibrado", distPelea: 38, investigar: 0.3, margenRotacion: 8, persigue: 25, terceros: 0.4, riesgo: 0 },
+  rotador: { nombre: "Rotador", distPelea: 28, investigar: 0.15, margenRotacion: 20, persigue: 14, terceros: 0.25, riesgo: -0.6 },
+  pasivo: { nombre: "Pasivo / surge", distPelea: 20, investigar: 0.05, margenRotacion: 25, persigue: 8, terceros: 0.1, riesgo: -1.2 },
 };
 
 export interface DatosBot { nombre: string; stats: Stats; personalidad: Personalidad; camiseta: number; pantalon: number; pelo: number; }

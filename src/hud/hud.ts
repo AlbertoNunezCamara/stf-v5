@@ -55,7 +55,7 @@ export class Hud {
     this.ayuda = div("ayuda", "<b>WASD</b> moverse · <b>Shift</b> sprint · <b>Espacio</b> saltar · <b>Ctrl</b> agacharse<br>" +
       "<b>Q</b> muro · <b>Z</b> suelo · <b>C</b> rampa · <b>V</b> cono · <b>Clic derecho</b> (construyendo) cambiar material · <b>G</b> editar (clic en casillas, <b>G</b> confirma, <b>R</b> la deja entera)<br>" +
       "<b>Clic</b> disparar / pico · <b>Clic derecho</b> apuntar · <b>R</b> recargar · <b>E</b> recoger / abrir cofre · <b>F</b> pico · <b>1-5</b> o rueda casillas · <b>Tab</b> inventario<br>" +
-      "<b>F8</b> cámara libre (Espacio/Ctrl sube/baja) · <b>T</b> ir al siguiente spot · <b>P</b> reiniciar · <b>F2</b> solos/dúos · <b>F3</b> datos · <b>Esc</b> soltar ratón");
+      "<b>F8</b> cámara libre (Espacio/Ctrl sube/baja) · <b>T</b> ir al siguiente spot · <b>P</b> reiniciar · <b>F2</b> solos/dúos · <b>F4</b> tipo de torneo · <b>F3</b> datos · <b>Esc</b> soltar ratón");
   }
 
   /** Mensaje de ayuda contextual en la parte baja de la pantalla ("" lo oculta). */

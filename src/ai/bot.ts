@@ -18,6 +18,7 @@ import { TipoPieza, COSTE, REJILLA } from "../data/construccion";
 import { Objeto, ARMAS, IdCura, IdMaterial, MATERIAL_MAX } from "../data/objetos";
 import { PERCEPCION as PER, COMBATE, lerpStat, PERSONALIDADES, ERRORES, OBRA_BOT, REBOOT } from "../data/bots";
 import { FASES } from "../data/tormenta";
+import { PUNTOS, RIESGO, puntosPuesto } from "../data/torneo";
 
 /** Lo que el bot necesita del mundo (todo lo que podría saber un jugador; lo que ve lo filtra la percepción). */
 export interface ContextoBot {
@@ -37,7 +38,21 @@ export interface ContextoBot {
   rompible(col: number): boolean;
   surge: { estado: EstadoSurge; limite: number };
   reboot: Reboot;
+  /** Torneo que se juega: cuánto importa no morir y la tabla de puntos que toca. */
+  torneo: { importancia: number; duos: boolean };
+  /** Nivel medio del lobby (ver nivelDe). */
+  nivelMedio: number;
+  /** Equipos que siguen en la partida (si muere ahora, ese es su puesto). */
+  equiposVivos: number;
 }
+
+/** Nivel de un jugador para comparar (la reputación que todos conocen); al humano se le supone uno. */
+export function nivelDe(c: Competidor): number {
+  const s = c.stats;
+  return s ? s.aim * 0.4 + s.build * 0.2 + s.edit * 0.15 + s.decisiones * 0.25 : RIESGO.nivelHumano;
+}
+
+const logistica = (x: number) => 1 / (1 + Math.exp(-x));
 
 export interface AccionBot {
   mando: Mando;
@@ -158,6 +173,10 @@ export class CerebroBot {
   private sobreext = false;
   /** Above (+) / below (−) en el surge. */
   margen = Infinity;
+  /** Lo que cree que vale la última pelea que ha valorado (puntos de torneo). */
+  valor = 0;
+  /** Hasta cuándo se queda quieto en su posición (jugando a posición). */
+  private tQuieto = 0;
   // peleas de construcción
   private cola: Hueco[] = [];
   private peek: { id: number; fase: "editando" | "abierto"; t: number; desde: number; mal: boolean } | null = null;
@@ -266,7 +285,8 @@ export class CerebroBot {
       const ya = ctx.caidas.get(s.nombre) ?? 0;
       const k = this.c.conocimiento[s.nombre] ?? 20;
       // el dúo pesa como uno solo al repartirse
-      return { s, peso: dRuta < 170 ? ((s.grande ? 1.8 : 1) * (1 + k / 40) * this.az.rango(0.3, 1)) / (1 + 1.5 * ya) : 0 };
+      // en los torneos importantes se evitan más los spots compartidos
+      return { s, peso: dRuta < 170 ? ((s.grande ? 1.8 : 1) * (1 + k / 40) * this.az.rango(0.3, 1)) / (1 + (1.5 + ctx.torneo.importancia * 4) * ya) : 0 };
     }).filter((c) => c.peso > 0);
     const spot = cand.length ? cand.reduce((m, c) => (c.peso > m.peso ? c : m)).s : this.az.elegir(ctx.spots);
     if (!spotComp) ctx.caidas.set(spot.nombre, (ctx.caidas.get(spot.nombre) ?? 0) + (comp ? 2 : 1));
@@ -355,8 +375,7 @@ export class CerebroBot {
     // surge: los que van por debajo buscan daño; los que van sobrados se lo toman con calma
     this.margen = ctx.surge.estado === "no" ? Infinity : margenSurge(ctx.competidores.map((c) => c.p), p, ctx.surge.limite);
     // al principio (hasta que cierra la primera zona) se lotea y se evitan peleas lejanas: el surge las provoca después
-    const pronto = ctx.tormenta.estado === "previa" || ctx.tormenta.fase === 0;
-    let distPelea = this.per.distPelea * (pronto ? 0.5 : 1);
+    let distPelea = this.per.distPelea;
     if (this.margen < 0) distPelea = Math.max(distPelea * 1.8, 70);
     else if (this.margen < 40) distPelea *= 1.25;
     // con el reboot del compañero pendiente se evitan peleas (salvo que le disparen o estén encima)
@@ -389,7 +408,24 @@ export class CerebroBot {
     // pelea si está a la distancia de su personalidad, si ya estaba peleando con él o si le están disparando
     const meDisparan = yo.tDano > ctx.tiempo - 3 && yo.atacante === enemigo;
     const persigue = this.per.persigue * (this.sobreext ? 2 : 1);
-    const quiere = dEnemigo < distPelea || meDisparan || (this.modo === "pelear" && this.objetivo === enemigo && dEnemigo < distPelea + persigue);
+    // ¿qué le beneficia más: ir a por la kill o seguir posicionándose? (los que se sobreextienden se lo creen todo)
+    const valor = enemigo ? this.valorPelea(ctx, enemigo) + (this.sobreext ? 1.5 : 0) : 0;
+    this.valor = valor;
+    const sigue = this.modo === "pelear" && this.objetivo === enemigo;
+    // no le conviene: si el rival aún no le ataca, se aparta (aunque se lo cruce); si ya le dispara, se cubre y se va si sabe
+    // (lo de no atacarle ya va en «quiere»: sigue con lo suyo); huir solo si le disparan de lejos y no va justo de zona
+    const t = ctx.tormenta, zona = t.estado === "final" ? t.actual : t.siguiente;
+    const vaJusto = t.fuera(p.pos.x, p.pos.z) || Math.hypot(p.pos.x - zona.x, p.pos.z - zona.z) > zona.r * 0.9;
+    const evitar = enemigo && !sigue && this.modo !== "huir" && valor < -2.5 && meDisparan && dEnemigo > 12 && !vaJusto && this.az.prob(s.decisiones / 130);
+    if (enemigo && evitar) {
+      this.modo = "huir"; this.huir = 3; this.objetivo = enemigo; this.estado = "evitando a " + enemigo.nombre;
+      if (s.build >= 40 && yo.materiales >= 2 * COSTE) this.cola = [muroHacia(p.pos.x, p.pos.y, p.pos.z, enemigo.p.pos.x - p.pos.x, enemigo.p.pos.z - p.pos.z)];
+      return;
+    }
+    const atacaYa = enemigo && (meDisparan || (enemigo.objetivoActual === yo && dEnemigo < RIESGO.encontronazo));
+    const quiere = (dEnemigo < RIESGO.encontronazo && (valor > -2.5 || atacaYa)) || meDisparan
+      || (valor > 0 && dEnemigo < distPelea)
+      || (sigue && valor > -1.5 && dEnemigo < distPelea + persigue);
     if (enemigo && quiere && (armado || aPico)) {
       if (this.objetivo !== enemigo) { this.sobreext = this.az.prob(ERRORES.sobreextender * this.fallo); this.muroRival = null; }
       this.modo = "pelear"; this.objetivo = enemigo; yo.objetivoActual = enemigo; this.estado = "peleando con " + enemigo.nombre; return;
@@ -405,6 +441,47 @@ export class CerebroBot {
     if (this.modo === "curar") this.c.inv.curando = 0;
     this.modo = "mover";
     this.tarea = this.elegirTarea(ctx);
+  }
+
+  /**
+   * Lo que cree que gana (en puntos de torneo) si pelea contra o (o contra un rival medio si o es null):
+   * probabilidad de ganar × lo que da la kill − probabilidad de perder × lo que perdería de puesto al morir ahora.
+   * El peso de morir sube con la importancia del torneo; los mejores del lobby valoran más las kills.
+   */
+  valorPelea(ctx: ContextoBot, o: Competidor | null, ocupado = false): number {
+    const yo = this.c, p = yo.p, n = Math.max(1, ctx.equiposVivos), duos = ctx.torneo.duos;
+    const yoN = nivelDe(yo), suN = o ? nivelDe(o) : ctx.nivelMedio;
+    // probabilidad de ganar el duelo: nivel, vida, altura, si el rival ya está peleando con otro y los compañeros cerca
+    let x = (yoN - suN) / RIESGO.escalaNivel + (p.vida + p.escudo - 150) / 120;
+    if (o) {
+      ocupado ||= (!!o.objetivoActual && o.objetivoActual !== yo) || (o.tDano > ctx.tiempo - 2 && o.atacante !== yo);
+      if (o.p.pos.y - p.pos.y > 3) x -= 0.4;
+      const comp = yo.companero;
+      if (comp?.enJuego && Math.hypot(comp.p.pos.x - p.pos.x, comp.p.pos.z - p.pos.z) < 40) x += 0.5;
+      const suyo = o.companero;
+      if (suyo?.enJuego && Math.hypot(suyo.p.pos.x - o.p.pos.x, suyo.p.pos.z - o.p.pos.z) < 40) x -= 0.5;
+    }
+    if (ocupado) x += 0.8;
+    const pGanar = logistica(x);
+    // si sobrevive: puesto esperado según su nivel frente al lobby (promedio de un rango de puestos)
+    const fuerza = logistica((yoN - ctx.nivelMedio) / RIESGO.escalaNivel);
+    const desde = Math.max(1, Math.round(1 + (n - 1) * (1 - fuerza) * 0.4)), hasta = Math.max(desde, Math.round(1 + (n - 1) * Math.min(1, (1 - fuerza) * 1.6)));
+    let suma = 0;
+    for (let k = desde; k <= hasta; k++) suma += puntosPuesto(duos, k);
+    const pierde = Math.max(0, suma / (hasta - desde + 1) - puntosPuesto(duos, n));
+    // la kill: sus puntos y, si deja a su equipo fuera, el puesto que se sube
+    const ultimo = o ? !o.companero?.vivo : false;
+    const gana = PUNTOS.eliminacion + (ultimo ? puntosPuesto(duos, n - 1) - puntosPuesto(duos, n) : 0);
+    const elite = Math.max(0, yoN - ctx.nivelMedio - RIESGO.elite) / 6;
+    let peso = lerpStat(RIESGO.pesoMuerte, ctx.torneo.importancia * 100);
+    // si no pelea muere igual: por debajo en el surge, o en el último círculo (la tormenta acaba con todos)
+    if (this.margen < 0) peso *= ctx.surge.estado === "activo" ? 0.15 : 0.5;
+    if (ctx.tormenta.fase >= FASES.length - 1) peso *= ctx.tormenta.estado === "espera" ? 0.6 : 0.3;
+    // la personalidad pesa menos cuanto más importa el torneo (en una final hasta los w-key juegan a posición; los mejores no tanto)
+    let v = pGanar * gana * (1 + elite) - (1 - pGanar) * pierde * peso + this.per.riesgo * (1 - ctx.torneo.importancia * 0.6);
+    // por debajo en el surge hace falta daño
+    if (this.margen < 0) v += ctx.surge.estado === "activo" ? 3 : 1;
+    return v;
   }
 
   /** Está metido en una caja (al menos tres muros alrededor). */
@@ -452,7 +529,8 @@ export class CerebroBot {
     if (t.estado !== "previa" && dZona > zona.r * 0.8) {
       const necesita = (dZona - zona.r * 0.5) / 5.4;
       // margen: cuanto mejor rota, antes; los pasivos y rotadores, antes aún; los w-key, tarde; y alguno se despista
-      const margen = Math.max(0, 30 - this.s.rotacion * 0.2 + this.per.margenRotacion - (this.tarde ? 18 : 0));
+      // y en los torneos importantes, antes todavía (a full posición)
+      const margen = Math.max(0, 30 - this.s.rotacion * 0.2 + this.per.margenRotacion + ctx.torneo.importancia * 20 - (this.tarde ? 18 : 0));
       const queda = t.estado === "espera" ? t.restante + FASES[t.fase].cierre * 0.5 : t.estado === "cierre" ? t.restante * 0.5 : 0;
       // con el reboot pendiente solo rota si ya no queda tiempo (sin margen)
       const reboot = !!yo.tarjeta || (comp && !comp.vivo && ctx.reboot.tarjetas.some((k) => k.de === comp));
@@ -500,25 +578,32 @@ export class CerebroBot {
     const o = this.oido;
     if (o && armado && o.t > this.tOidoDecidido && ctx.tiempo - o.t < 3 && p.vida + p.escudo > 60) {
       this.tOidoDecidido = o.t;
-      const pronto = ctx.tormenta.estado === "previa" || ctx.tormenta.fase === 0;
-      const prob = (o.disparo ? this.per.terceros : this.per.investigar) * (this.margen < 0 ? 1.6 : 1) * (pronto ? 0.3 : 1);
+      // solo si le compensa: contra un rival medio, y si es una pelea ajena, con él ya ocupado
+      const compensa = this.valorPelea(ctx, null, o.disparo) > 0;
+      const prob = compensa ? (o.disparo ? this.per.terceros : this.per.investigar) * (this.margen < 0 ? 1.6 : 1) : 0;
       if (this.az.prob(prob)) { this.estado = o.disparo ? "a la pelea" : "investigando"; return { tipo: "ir", x: o.x, y: o.y, z: o.z, motivo: "ruido", desde: ctx.tiempo }; }
     }
     if (tt?.tipo === "ir" && tt.motivo === "ruido" && Math.hypot(tt.x - p.pos.x, tt.z - p.pos.z) > 4 && ctx.tiempo - tt.desde < 20) return tt;
     // mantener la tarea de loteo/farmeo en curso si sigue valiendo
-    if (tt?.tipo === "cofre" && !tt.c.abierto && !this.ignorados.has(tt.c.id)) return tt;
+    // si pelear no le compensa, deja el botín que un rival conocido tiene más cerca (así no se choca con él)
+    const rivales = this.valorPelea(ctx, null) < 0 ? [...this.mem.values()].filter((m) => ctx.tiempo - m.t < 4) : [];
+    const disputado = (x: number, z: number) => {
+      const d = Math.hypot(x - p.pos.x, z - p.pos.z);
+      return rivales.some((m) => { const dr = Math.hypot(x - m.x, z - m.z); return dr < 15 && dr < d; });
+    };
+    if (tt?.tipo === "cofre" && !tt.c.abierto && !this.ignorados.has(tt.c.id) && !disputado(tt.c.x, tt.c.z)) return tt;
     if (tt?.tipo === "objeto" && ctx.botin.suelo.includes(tt.o) && utilParaBot(yo, tt.o.obj)) return tt;
     if (tt?.tipo === "farmear" && ctx.col.cols[tt.k].y1 > -1e5 && yo.materiales < 300) return tt;
     // botín: cofres y objetos útiles cerca
     let mejor: Tarea | null = null, dMejor = Infinity;
     const quiereBotin = yo.inv.casillas.filter((o) => o).length < 5 || yo.armaUsable("fusil") < 0 || yo.armaUsable("escopeta") < 0;
     if (quiereBotin) for (const c of ctx.botin.cofres) {
-      if (c.abierto || this.ignorados.has(c.id)) continue;
+      if (c.abierto || this.ignorados.has(c.id) || disputado(c.x, c.z)) continue;
       const d = Math.hypot(c.x - p.pos.x, c.z - p.pos.z) + Math.abs(c.y - p.pos.y) * 3;
       if (d < 60 + this.kSpot * 0.4 && d < dMejor) { dMejor = d; mejor = { tipo: "cofre", c, desde: ctx.tiempo }; }
     }
     for (const o of ctx.botin.suelo) {
-      if (this.ignorados.has(o.id) || !utilParaBot(yo, o.obj)) continue;
+      if (this.ignorados.has(o.id) || !utilParaBot(yo, o.obj) || disputado(o.x, o.z)) continue;
       const lejos = o.obj.tipo === "municion" || o.obj.tipo === "material" ? 25 : 55;
       const d = (Math.hypot(o.x - p.pos.x, o.z - p.pos.z) + Math.abs(o.y - p.pos.y) * 3) * 0.85;
       if (d < lejos && d < dMejor) { dMejor = d; mejor = { tipo: "objeto", o, desde: ctx.tiempo }; }
@@ -539,10 +624,25 @@ export class CerebroBot {
     }
     // ir a por lo que ha oído (si va armado) o pasear hacia dentro de la zona
     if (tt?.tipo === "ir" && tt.motivo === "pasear" && Math.hypot(tt.x - p.pos.x, tt.z - p.pos.z) > 4) return tt;
-    const zr = zona.r * 0.6, a = this.az.rango(0, Math.PI * 2), rr = Math.sqrt(this.az.sig()) * zr;
-    const x = zona.x + Math.cos(a) * rr, z = zona.z + Math.sin(a) * rr;
+    // ya en su sitio: se queda (más cuanto más importa el torneo y menos agresivo es)
+    if (ctx.tiempo < this.tQuieto && !t.fuera(p.pos.x, p.pos.z)) { this.estado = "en posición"; return null; }
+    // buscar sitio: cuanto más importa la posición y mejor rota, más puntos mira y se queda con el más alto y céntrico
+    const imp = ctx.torneo.importancia;
+    // en su lado de la zona (por donde llega), no en el mismo punto que todos, y lejos de los rivales que conoce
+    const zr = zona.r * 0.7, n = 2 + Math.round(imp * 4 + this.s.rotacion / 30);
+    const lado = Math.atan2(p.pos.z - zona.z, p.pos.x - zona.x);
+    const conocidos = [...this.mem.values()].filter((m) => ctx.tiempo - m.t < 5);
+    let mejorP = { x: p.pos.x, y: p.pos.y, z: p.pos.z }, nota = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const a = lado + this.az.rango(-1, 1), rr = zr * this.az.rango(0.3, 1);
+      const x = zona.x + Math.cos(a) * rr, z = zona.z + Math.sin(a) * rr, y = ctx.col.superficie(x, z, 300);
+      if (y < ctx.col.terreno.nivelAgua(x, z)) continue;
+      const cerca = conocidos.reduce((m, q) => Math.min(m, Math.hypot(q.x - x, q.z - z)), 60);
+      const v = Math.min(y, 30) * (0.2 + imp * 0.6) + cerca * (0.1 + imp * 0.2) - rr * 0.05 + this.az.rango(0, 4);
+      if (v > nota) { nota = v; mejorP = { x, y, z }; }
+    }
     this.estado = "posicionándose";
-    return { tipo: "ir", x, y: ctx.col.superficie(x, z, 300), z, motivo: "pasear", desde: ctx.tiempo };
+    return { tipo: "ir", ...mejorP, motivo: "pasear", desde: ctx.tiempo };
   }
 
   // ------------------------------------------------------------------ movimiento
@@ -557,7 +657,13 @@ export class CerebroBot {
 
   private moverTarea(ctx: ContextoBot, a: AccionBot, dt: number) {
     const t = this.tarea, p = this.c.p;
-    if (!t) { this.girarHacia(this.yaw + 0.5, 0, 1, dt); this.estado = "mirando"; return; }
+    if (!t) {
+      // en posición: vigilando alrededor, agachado
+      this.girarHacia(this.yaw + 0.5, 0, 1, dt);
+      a.mando.agachar = ctx.tiempo < this.tQuieto;
+      if (ctx.tiempo >= this.tQuieto) this.estado = "mirando";
+      return;
+    }
     this.estado = t.tipo === "cofre" || t.tipo === "objeto" ? "loteando" : t.tipo === "farmear" ? "farmeando"
       : ({ zona: "rotando", ruido: "investigando", pasear: "posicionándose", companero: "con el compañero", reboot: "a la furgoneta", tarjeta: "a por la tarjeta" } as const)[t.motivo];
     if (ctx.tiempo - t.desde > (t.tipo === "ir" && (t.motivo === "reboot" || t.motivo === "tarjeta") ? 90 : 28)) {   // no hay manera de llegar: a otra cosa
@@ -602,7 +708,11 @@ export class CerebroBot {
       if (!comp?.enJuego || Math.hypot(comp.p.pos.x - p.pos.x, comp.p.pos.z - p.pos.z) < 10) { this.tarea = null; this.tPensar = 0; return; }
       this.irA(ctx, a, comp.p.pos.x, comp.p.pos.y, comp.p.pos.z, dt, true);
     } else {
-      if (Math.hypot(t.x - p.pos.x, t.z - p.pos.z) < 3.5) { this.tarea = null; this.tPensar = 0; return; }
+      if (Math.hypot(t.x - p.pos.x, t.z - p.pos.z) < 3.5) {
+        if (t.motivo === "pasear" || t.motivo === "zona")
+          this.tQuieto = ctx.tiempo + this.az.rango(4, 10) * (0.5 + ctx.torneo.importancia * 1.5) * (this.per.riesgo > 0.5 ? 0.5 : 1);
+        this.tarea = null; this.tPensar = 0; return;
+      }
       this.irA(ctx, a, t.x, t.y, t.z, dt, t.motivo !== "ruido");
     }
   }

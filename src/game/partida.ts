@@ -32,7 +32,8 @@ import { Sonidos } from "../hud/sonido";
 import { Azar } from "../core/mates";
 import { PICO, nombreObjeto, IdMaterial, MATERIALES, rutaImagen, ARMAS } from "../data/objetos";
 import { Competidor, Ruido } from "../sim/competidor";
-import { CerebroBot, ContextoBot, utilParaBot } from "../ai/bot";
+import { CerebroBot, ContextoBot, utilParaBot, nivelDe } from "../ai/bot";
+import { TORNEOS, IdTorneo, PUNTOS, puntosPuesto } from "../data/torneo";
 import { BOTS, PERCEPCION, REBOOT } from "../data/bots";
 import { Surge, margenSurge, SURGE_DANO } from "../sim/surge";
 import { Reboot, Furgoneta } from "../sim/reboot";
@@ -80,6 +81,9 @@ export class Partida {
   private vistaReboot: VistaReboot;
   /** Formato: solos o dúos (F2 cambia y empieza otra partida). */
   private duos = false;
+  /** Tipo de torneo (F4 cambia y empieza otra partida): decide cuánto arriesgan los bots. */
+  private torneo: IdTorneo = "clasificatoria";
+  private nivelMedio = 60;
   private usandoVan = new Set<Competidor>();
   /** El jugador mantiene E junto a la furgoneta este frame. */
   private yoUsaVan = false;
@@ -169,6 +173,7 @@ export class Partida {
       c.conocimiento = conocimientoDe(c.nombre, spots);
     });
     this.bots.forEach((b, i) => { b.cerebro = new CerebroBot(b.c, semilla + i + 1); });
+    this.nivelMedio = this.competidores.reduce((s, c) => s + nivelDe(c), 0) / this.competidores.length;
     this.surge = new Surge();
     this.reboot.reiniciar();
     this.apuntada = false;
@@ -202,6 +207,7 @@ export class Partida {
       competidores: this.competidores, ruidos: this.ruidos, naturales: this.mundo.naturales as Map<number, IdMaterial>,
       spots: this.mundo.datos.json.spots, tiempo: this.tiempoPartida, caidas: this.caidas,
       surge: { estado: this.surge.estado, limite: this.surge.limite }, reboot: this.reboot,
+      torneo: { importancia: TORNEOS[this.torneo].importancia, duos: this.duos }, nivelMedio: this.nivelMedio, equiposVivos: this.equiposVivos().size,
       rompible: (k) => {
         const pieza = col.cols[k].pieza;
         return Construccion.idDeColisionador(pieza) >= 0 || this.mundo.naturales.has(k) || (pieza >= 0 && this.destruccion.material(pieza) !== null);
@@ -588,6 +594,12 @@ export class Partida {
     }
     if (e.pulsada("depuracion")) this.hud.alternarDepuracion();
     if (e.pulsada("reiniciar")) this.nuevaPartida();
+    if (e.pulsada("torneo")) {
+      const orden = Object.keys(TORNEOS) as IdTorneo[];
+      this.torneo = orden[(orden.indexOf(this.torneo) + 1) % orden.length];
+      this.nuevaPartida();
+      this.hudInv.aviso(`${TORNEOS[this.torneo].nombre}: ${TORNEOS[this.torneo].descripcion}`);
+    }
     if (e.pulsada("formato")) { this.duos = !this.duos; this.nuevaPartida(); this.hudInv.aviso(this.duos ? "Dúos: vas con " + this.yo.companero!.nombre : "Solos"); }
     if (e.pulsada("teletransporte") && !this.libre) {
       this.aBordo = false;
@@ -846,6 +858,10 @@ export class Partida {
       const txt = m === Infinity ? "" : m >= 0 ? ` · <span class="above">above ${Math.round(m)}</span>` : ` · <span class="below">below ${Math.round(-m)}</span>`;
       surge = `<div class="surge ${this.surge.estado}">${this.surge.estado === "activo" ? "SURGE ACTIVO" : "AVISO DE SURGE"} (${this.surge.limite})${txt}</div>`;
     }
+    // torneo y puntos del equipo en esta partida (eliminaciones y, al acabar, el puesto)
+    const equipo = this.competidores.filter((c) => c.aliado(this.yo));
+    const pts = equipo.reduce((s, c) => s + c.kills, 0) * PUNTOS.eliminacion + (this.yo.puesto ? puntosPuesto(this.duos, this.yo.puesto) : 0);
+    surge = `<div class="sub">${TORNEOS[this.torneo].nombre} · ${this.duos ? "dúos" : "solos"} · <b>${pts} pts</b></div>` + surge;
     this.hud.partida(this.jugador, this.tormenta, this.tiempoPartida, cam.position.x, cam.position.z, vivos, this.yo.kills, surge);
     const comp = this.yo.companero;
     this.hud.companero(comp ? {

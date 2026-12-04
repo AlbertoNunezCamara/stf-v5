@@ -3,7 +3,7 @@
 
 export type Accion =
   | "adelante" | "atras" | "izquierda" | "derecha" | "saltar" | "agachar" | "sprint"
-  | "camaraLibre" | "subir" | "bajar" | "teletransporte" | "depuracion" | "reiniciar" | "formato"
+  | "camaraLibre" | "subir" | "bajar" | "teletransporte" | "depuracion" | "reiniciar" | "formato" | "torneo"
   | "disparar" | "recargar" | "interactuar" | "pico" | "casilla1" | "casilla2" | "casilla3" | "casilla4" | "casilla5"
   | "siguiente" | "anterior" | "inventario" | "apuntar"
   | "muro" | "suelo" | "rampa" | "cono" | "editar";
@@ -24,6 +24,7 @@ export const CONTROLES_POR_DEFECTO: Record<Accion, string[]> = {
   depuracion: ["F3"],
   reiniciar: ["KeyP"],
   formato: ["F2"],
+  torneo: ["F4"],
   disparar: ["Raton0"],
   recargar: ["KeyR"],
   interactuar: ["KeyE"],
@@ -39,7 +40,7 @@ export const CONTROLES_POR_DEFECTO: Record<Accion, string[]> = {
 export const NOMBRE_ACCION: Record<Accion, string> = {
   adelante: "Adelante", atras: "Atrás", izquierda: "Izquierda", derecha: "Derecha", saltar: "Saltar", agachar: "Agacharse",
   sprint: "Sprint", camaraLibre: "Cámara libre", subir: "Subir (cámara libre)", bajar: "Bajar (cámara libre)",
-  teletransporte: "Ir al siguiente spot (pruebas)", depuracion: "Datos de depuración", reiniciar: "Reiniciar partida (pruebas)", formato: "Cambiar entre solos y dúos",
+  teletransporte: "Ir al siguiente spot (pruebas)", depuracion: "Datos de depuración", reiniciar: "Reiniciar partida (pruebas)", formato: "Cambiar entre solos y dúos", torneo: "Cambiar el tipo de torneo",
   disparar: "Disparar / golpear", recargar: "Recargar", interactuar: "Recoger / abrir cofre", pico: "Pico",
   casilla1: "Casilla 1", casilla2: "Casilla 2", casilla3: "Casilla 3", casilla4: "Casilla 4", casilla5: "Casilla 5",
   siguiente: "Casilla siguiente", anterior: "Casilla anterior", inventario: "Inventario", apuntar: "Apuntar (en construcción: cambiar material)",
