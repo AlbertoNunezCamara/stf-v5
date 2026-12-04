@@ -130,9 +130,6 @@ export class HudInventario {
       let h = `<div class="casilla pico${inv.sel < 0 ? " sel" : ""}"><span class="tecla">F</span><span class="icono-pico">⛏</span></div>`;
       for (let i = 0; i < CASILLAS; i++) h += this.casillaHtml(inv.casillas[i], i, inv.sel === i, false);
       this.barra.innerHTML = h;
-      const o = inv.actual;
-      const nombre = o ? `<div class="nombre-obj" style="color:${colorObjeto(o)}">${nombreObjeto(o)}</div>` : `<div class="nombre-obj">Pico</div>`;
-      this.barra.insertAdjacentHTML("afterbegin", nombre);
       const rec = (img: string, n: number) => `<div class="recurso"><img src="${rutaImagen(img)}"><b>${n}</b></div>`;
       this.recursos.innerHTML = (["madera", "piedra", "metal"] as IdMaterial[]).map((m) => rec(MATERIALES[m].img, inv.materiales[m])).join("");
       if (this.abierto) {

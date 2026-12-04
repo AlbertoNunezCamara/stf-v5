@@ -60,15 +60,16 @@ export interface DatosCura {
   escudoMax: number;
   /** El salpicón reparte: primero vida y lo que sobra, escudo. */
   reparte?: boolean;
+  rareza: number;     // índice en RAREZAS
   img: string;
 }
 
 export const CURAS: Record<IdCura, DatosCura> = {
-  vendaje: { nombre: "Vendaje", tiempo: 3.5, pila: 15, vida: 15, vidaMax: 75, escudo: 0, escudoMax: 0, img: "vendaje" },
-  botiquin: { nombre: "Botiquín", tiempo: 10, pila: 3, vida: 100, vidaMax: 100, escudo: 0, escudoMax: 0, img: "botiquin" },
-  miniEscudo: { nombre: "Mini escudo", tiempo: 2, pila: 6, vida: 0, vidaMax: 0, escudo: 25, escudoMax: 50, img: "mini_escudo" },
-  escudoGrande: { nombre: "Escudo grande", tiempo: 5, pila: 3, vida: 0, vidaMax: 0, escudo: 50, escudoMax: 100, img: "escudo_grande" },
-  salpicon: { nombre: "Salpicón saludable", tiempo: 1, pila: 4, vida: 20, vidaMax: 100, escudo: 20, escudoMax: 100, reparte: true, img: "salpicon_saludable" },
+  vendaje: { nombre: "Vendaje", tiempo: 3.5, pila: 15, vida: 15, vidaMax: 75, escudo: 0, escudoMax: 0, rareza: 0, img: "vendaje" },
+  botiquin: { nombre: "Botiquín", tiempo: 10, pila: 3, vida: 100, vidaMax: 100, escudo: 0, escudoMax: 0, rareza: 1, img: "botiquin" },
+  miniEscudo: { nombre: "Mini escudo", tiempo: 2, pila: 6, vida: 0, vidaMax: 0, escudo: 25, escudoMax: 50, rareza: 1, img: "mini_escudo" },
+  escudoGrande: { nombre: "Escudo grande", tiempo: 5, pila: 3, vida: 0, vidaMax: 0, escudo: 50, escudoMax: 100, rareza: 2, img: "escudo_grande" },
+  salpicon: { nombre: "Salpicón saludable", tiempo: 1, pila: 4, vida: 20, vidaMax: 100, escudo: 20, escudoMax: 100, reparte: true, rareza: 2, img: "salpicon_saludable" },
 };
 
 export const MUNICIONES: Record<IdMunicion, { nombre: string; img: string; caja: number; max: number }> = {
@@ -121,5 +122,5 @@ export function nombreObjeto(o: Objeto): string {
 }
 
 export function colorObjeto(o: Objeto): string {
-  return o.tipo === "arma" ? RAREZAS[o.rareza].color : o.tipo === "cura" ? "#3d8bff" : "#a7adb4";
+  return o.tipo === "arma" ? RAREZAS[o.rareza].color : o.tipo === "cura" ? RAREZAS[CURAS[o.cura].rareza].color : "#a7adb4";
 }

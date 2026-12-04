@@ -81,7 +81,7 @@ export class VistaBotin {
         // como en STF V4: la imagen del objeto (sin fondo) como sprite que siempre mira a la cámara y flota,
         // un anillo en el suelo y, en las armas, un haz de luz del color de la rareza
         const arma = o.obj.tipo === "arma";
-        const color = arma ? colorObjeto(o.obj) : "#e2e8f0";
+        const color = arma || o.obj.tipo === "cura" ? colorObjeto(o.obj) : "#e2e8f0";
         const sp = new THREE.Sprite(materialSprite(imagenObjeto(o.obj)));
         const lado = arma ? 1.1 : 0.75, url = imagenObjeto(o.obj);
         const info = (recortes as Record<string, { ancho: number; alto: number }>)[url.slice(url.lastIndexOf("/") + 1, url.lastIndexOf("."))];
