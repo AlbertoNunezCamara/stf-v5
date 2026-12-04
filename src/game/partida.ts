@@ -24,6 +24,8 @@ import { VistaBotin, VistaProyectiles, VistaRoturas } from "../render/botin";
 import { MallasPiezas } from "../render/piezas";
 import { MallasModelos } from "../render/modelos";
 import { HudInventario } from "../hud/inventarioHud";
+import { PanelControles } from "../hud/controlesHud";
+import { Accion } from "./entrada";
 import { Construccion, vidaPieza, cajaHueco, PiezaC } from "../sim/construccion";
 import { VistaConstruccion, Fantasma, RejillaEdicion } from "../render/construccion";
 import { TipoPieza, COSTE, TURBO } from "../data/construccion";
@@ -95,6 +97,7 @@ export class Partida {
   private destruccion: Destruccion;
   private roturas: VistaRoturas;
   private hudInv: HudInventario;
+  private panelControles: PanelControles;
   private sonido = new Sonidos();
   private az = new Azar(12345);
   private impactos: Impacto[] = [];
@@ -133,6 +136,12 @@ export class Partida {
         this.inv.materiales[m] -= n; const d = delante(); this.botin.soltar({ tipo: "material", material: m, cantidad: n }, d.x, d.y, d.z);
       },
     });
+    // controles: panel para cambiarlos, y la ayuda y las etiquetas siguen a las teclas asignadas
+    this.panelControles = new PanelControles(document.getElementById("hud")!, entrada, () => {});
+    hud.alPulsarControles(() => this.panelControles.alternar());
+    const ponerTeclas = () => { hud.ayudaControles((a) => entrada.tecla(a)); this.hudInv.teclas((a) => entrada.teclaCorta(a)); };
+    entrada.alCambiar.push(ponerTeclas);
+    ponerTeclas();
     const j = mundo.datos.json;
     this.destinos = j.spots.map((s) => ({ nombre: s.nombre, x: s.x, z: s.z }));
     const inicio = this.destinos[1] ?? { x: 300, z: 300 };
@@ -447,6 +456,9 @@ export class Partida {
     if (this.modo === "editar") this.modo = this.modoPrevio;
   }
 
+  /** Tecla asignada a una acción (para los avisos). */
+  private t(a: Accion) { return this.entrada.tecla(a, " o "); }
+
   /** Dirección de la cámara (hacia donde apunta la mira). */
   private dirCamara(): THREE.Vector3 { return this.esc.camara.getWorldDirection(new THREE.Vector3()); }
 
@@ -592,6 +604,9 @@ export class Partida {
         this.camLibre.yaw = this.camTP.yaw; this.camLibre.pitch = this.camTP.pitch;
       }
     }
+    if (e.pulsada("controles")) { e.capturar(false); this.panelControles.abrir(); }
+    // si se vuelve a capturar el ratón con el panel abierto (clic en el juego), se cierra
+    if (e.bloqueado && this.panelControles.abierto) this.panelControles.cerrar();
     if (e.pulsada("depuracion")) this.hud.alternarDepuracion();
     if (e.pulsada("reiniciar")) this.nuevaPartida();
     if (e.pulsada("torneo")) {
@@ -651,15 +666,15 @@ export class Partida {
       const van = this.yo.tarjeta ? this.reboot.cercana(j.pos.x, j.pos.z) : null;
       if (van && Reboot.distancia(van, j.pos.x, j.pos.z) < REBOOT.radio) {
         aviso = van.usando === this.yo ? `Reapareciendo a <b>${this.yo.tarjeta!.nombre}</b>… ${Math.ceil(REBOOT.uso - van.progreso)} s`
-          : `Mantén <b>E</b> para reaparecer a <b>${this.yo.tarjeta!.nombre}</b>`;
+          : `Mantén <b>${this.t("interactuar")}</b> para reaparecer a <b>${this.yo.tarjeta!.nombre}</b>`;
         if (e.mantenida("interactuar")) this.yoUsaVan = true;
       } else if (cofre) {
-        aviso = "Pulsa <b>E</b> para abrir el cofre";
+        aviso = `Pulsa <b>${this.t("interactuar")}</b> para abrir el cofre`;
         if (e.pulsada("interactuar")) { this.botin.abrir(cofre, this.az); this.sonido.tocar("cofre"); }
       } else if (obj) {
         const lleno = !this.inv.cabe(obj.obj);
         aviso = lleno && this.inv.sel < 0 ? `Inventario lleno · elige una casilla para cambiarla por <b>${nombreObjeto(obj.obj)}</b>`
-          : `Pulsa <b>E</b> para ${lleno ? "cambiar por" : "recoger"} <b>${nombreObjeto(obj.obj)}</b>`;
+          : `Pulsa <b>${this.t("interactuar")}</b> para ${lleno ? "cambiar por" : "recoger"} <b>${nombreObjeto(obj.obj)}</b>`;
         if (e.pulsada("interactuar")) this.recoger(obj);
       }
     }
@@ -870,12 +885,12 @@ export class Partida {
     } : null);
     const ganamos = this.ganador !== null && this.ganador.aliado(this.yo);
     const esperando = !this.yo.vivo && !this.yo.puesto && !!comp?.vivo;
-    this.hud.resultado(ganamos ? `<b>¡Victoria!</b><span>${this.duos ? "Habéis" : "Has"} ganado la partida · pulsa <b>P</b> para jugar otra vez</span>`
+    this.hud.resultado(ganamos ? `<b>¡Victoria!</b><span>${this.duos ? "Habéis" : "Has"} ganado la partida · pulsa <b>${this.t("reiniciar")}</b> para jugar otra vez</span>`
       : esperando ? `<b>Has sido eliminado</b><span>${this.reboot.tarjetas.some((k) => k.de === this.yo) ? "Tu tarjeta está en el suelo: " + comp!.nombre + " puede recogerla" : comp!.tarjeta === this.yo ? comp!.nombre + " lleva tu tarjeta a una furgoneta" : "Sin tarjeta: sigues a " + comp!.nombre}</span>`
-      : !this.yo.vivo ? `<b>Has sido eliminado</b><span>Puesto #${this.yo.puesto} · ${this.yo.kills} eliminaciones · pulsa <b>P</b> para jugar otra vez</span>` : null);
+      : !this.yo.vivo ? `<b>Has sido eliminado</b><span>Puesto #${this.yo.puesto} · ${this.yo.kills} eliminaciones · pulsa <b>${this.t("reiniciar")}</b> para jugar otra vez</span>` : null);
     this.hud.indicacion(this.aBordo
-      ? (this.transporte.puedeSaltar ? "Pulsa <b>Espacio</b> para saltar del dirigible" : "Preparando el salto…")
-      : j.aire === "caida" ? "Pulsa <b>Espacio</b> para abrir el paracaídas · mira hacia abajo y avanza para caer en picado" : aviso);
+      ? (this.transporte.puedeSaltar ? `Pulsa <b>${this.t("saltar")}</b> para saltar del dirigible` : "Preparando el salto…")
+      : j.aire === "caida" ? `Pulsa <b>${this.t("saltar")}</b> para abrir el paracaídas · mira hacia abajo y avanza para caer en picado` : aviso);
     e.finFrame();
   }
 }

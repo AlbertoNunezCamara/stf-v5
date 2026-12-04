@@ -128,3 +128,25 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1720; f
 .equipo .mini div { height: 100%; }
 .equipo .mini.vida div { background: #3fd84a; }
 .equipo .mini.escudo div { background: #3aa0f0; }
+.boton-controles { position: absolute; left: 12px; top: 50%; pointer-events: auto; cursor: pointer; background: #000a; color: #fff; border: 1px solid #ffffff55; border-radius: 6px; padding: 8px 14px; font: inherit; font-size: 14px; font-weight: 700; }
+.boton-controles:hover { background: #1d2a40; }
+.panel-controles { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: auto; background: rgba(12, 18, 30, 0.95); border-radius: 14px; padding: 16px 22px; width: 560px; max-height: 86vh; display: flex; flex-direction: column; z-index: 20; box-shadow: 0 10px 40px #000a; }
+.panel-controles .cabecera { display: flex; justify-content: space-between; align-items: center; }
+.panel-controles h2 { margin: 0; font-size: 20px; }
+.panel-controles h3 { margin: 14px 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: #8fc4ff; }
+.panel-controles .lista { overflow-y: auto; padding-right: 8px; margin-top: 6px; }
+.panel-controles .fila-control { display: grid; grid-template-columns: 1fr 130px 130px; gap: 6px; align-items: center; padding: 2px 0; font-size: 14px; }
+.panel-controles .fila-control.sin span { color: #ff9a8a; }
+.panel-controles button { background: #ffffff14; color: #fff; border: 1px solid #ffffff30; border-radius: 5px; padding: 5px 8px; font: inherit; font-size: 13px; cursor: pointer; }
+.panel-controles button:hover { background: #ffffff2a; }
+.panel-controles .fila-control button { font-weight: 700; }
+.panel-controles button.vacia { color: #ffffff66; font-weight: 400; }
+.panel-controles button.esperando { background: #2f7fd8; border-color: #8fc4ff; animation: parpadeo 0.8s infinite alternate; }
+@keyframes parpadeo { from { opacity: 1; } to { opacity: .55; } }
+.panel-controles .cabecera button { border: none; background: none; font-size: 18px; }
+.panel-controles .sens { display: flex; align-items: center; gap: 10px; font-size: 14px; margin-top: 8px; }
+.panel-controles .sens input { flex: 1; }
+.panel-controles .nota { min-height: 20px; font-size: 13px; margin-top: 10px; color: #dfe8f5; }
+.panel-controles .nota b { color: #ffd34f; }
+.panel-controles .pie { display: flex; justify-content: space-between; margin-top: 10px; }
+.panel-controles .pie .principal { background: #2f7fd8; border-color: #2f7fd8; padding: 6px 18px; }

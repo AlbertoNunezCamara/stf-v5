@@ -3,6 +3,7 @@
 
 import * as THREE from "three";
 import { Inventario, CASILLAS } from "../sim/inventario";
+import type { Accion } from "../game/entrada";
 import { ARMAS, CURAS, MUNICIONES, MATERIALES, imagenObjeto, nombreObjeto, colorObjeto, rutaImagen, IdMaterial, IdMunicion, Objeto } from "../data/objetos";
 
 export type TipoNumero = "cuerpo" | "cabeza" | "escudo" | "material";
@@ -77,6 +78,15 @@ export class HudInventario {
     this.editarEl.style.transform = `translate(${(this.v.x * 0.5 + 0.5) * ancho}px, ${(-this.v.y * 0.5 + 0.5) * alto}px) translate(-50%, -50%)`;
   }
   private firmaObra = "";
+  /** Tecla (corta) asignada a cada acción, para las etiquetas. */
+  private tecla: (a: Accion) => string = (a) => a;
+
+  /** Cambian los controles: rehacer las etiquetas de teclas. */
+  teclas(t: (a: Accion) => string) {
+    this.tecla = t;
+    this.firma = this.firmaObra = "";
+    this.editarEl.innerHTML = `<span class="tecla">${t("editar")}</span>Editar`;
+  }
 
   /** Mensaje breve en el centro (ediciones no válidas, sin materiales...). */
   aviso(texto: string) { this.avisoEl.textContent = texto; this.tAviso = 1.8; }
@@ -97,11 +107,10 @@ export class HudInventario {
       rampa: `<svg viewBox="0 0 24 24"><path d="M3 20 L21 6 L21 20 Z"/></svg>`,
       cono: `<svg viewBox="0 0 24 24"><path d="M3 18 L12 5 L21 18 Z"/></svg>`,
     };
-    const teclas: Record<string, string> = { muro: "Q", suelo: "Z", rampa: "C", cono: "V" };
     let h = "";
-    for (const t of ["muro", "suelo", "rampa", "cono"]) h += `<div class="pieza-obra${modo === t ? " sel" : ""}"><span class="tecla">${teclas[t]}</span>${ICONO[t]}</div>`;
+    for (const t of ["muro", "suelo", "rampa", "cono"] as const) h += `<div class="pieza-obra${modo === t ? " sel" : ""}"><span class="tecla">${this.tecla(t)}</span>${ICONO[t]}</div>`;
     const n = this.inv().materiales[material];
-    h += `<div class="material-obra"><img src="${rutaImagen(MATERIALES[material].img)}"><b>${n}</b><small>${modo === "editar" ? "Editando" : "Clic dcho.: material"}</small></div>`;
+    h += `<div class="material-obra"><img src="${rutaImagen(MATERIALES[material].img)}"><b>${n}</b><small>${modo === "editar" ? "Editando" : this.tecla("apuntar") + ": material"}</small></div>`;
     this.barraObra.innerHTML = h;
   }
   private miraEl: HTMLDivElement;
@@ -158,12 +167,13 @@ export class HudInventario {
 
   private casillaHtml(o: Objeto | null, i: number, sel: boolean, panel: boolean): string {
     const cls = `casilla${sel ? " sel" : ""}${panel && this.elegida === i ? " elegida" : ""}`;
-    if (!o) return `<div class="${cls}" data-accion="${panel ? "casilla" : ""}" data-k="${i}"><span class="tecla">${i + 1}</span></div>`;
+    const tc = this.tecla(("casilla" + (i + 1)) as Accion);
+    if (!o) return `<div class="${cls}" data-accion="${panel ? "casilla" : ""}" data-k="${i}"><span class="tecla">${tc}</span></div>`;
     let cuenta = "";
     if (o.tipo === "arma") cuenta = `${o.balas}<small>/${this.inv().municion[ARMAS[o.arma].municion]}</small>`;
     else if (o.tipo === "cura") cuenta = String(o.cantidad);
     return `<div class="${cls}" style="--rareza:${colorObjeto(o)}" data-accion="${panel ? "casilla" : ""}" data-k="${i}" title="${nombreObjeto(o)}">` +
-      `<img src="${imagenObjeto(o)}"><span class="tecla">${i + 1}</span><span class="cuenta">${cuenta}</span></div>`;
+      `<img src="${imagenObjeto(o)}"><span class="tecla">${tc}</span><span class="cuenta">${cuenta}</span></div>`;
   }
 
   actualizar(dt: number, camara: THREE.Camera, ancho: number, alto: number) {
@@ -172,7 +182,7 @@ export class HudInventario {
     const firma = JSON.stringify([inv.casillas, inv.sel, inv.municion, inv.materiales, this.elegida, this.abierto]);
     if (firma !== this.firma) {
       this.firma = firma;
-      let h = `<div class="casilla pico${inv.sel < 0 ? " sel" : ""}"><span class="tecla">F</span><span class="icono-pico">⛏</span></div>`;
+      let h = `<div class="casilla pico${inv.sel < 0 ? " sel" : ""}"><span class="tecla">${this.tecla("pico")}</span><span class="icono-pico">⛏</span></div>`;
       for (let i = 0; i < CASILLAS; i++) h += this.casillaHtml(inv.casillas[i], i, inv.sel === i, false);
       this.barra.innerHTML = h;
       const rec = (img: string, n: number) => `<div class="recurso"><img src="${rutaImagen(img)}"><b>${n}</b></div>`;
@@ -185,7 +195,7 @@ export class HudInventario {
           p += `<div class="recurso boton" data-accion="material" data-k="${m}" title="Clic: soltar 30 · clic derecho: soltar todo"><img src="${rutaImagen(MATERIALES[m].img)}"><b>${inv.materiales[m]}</b></div>`;
         for (const m of ["cartuchos", "mediana"] as IdMunicion[])
           p += `<div class="recurso boton" data-accion="municion" data-k="${m}" title="Clic: soltar una caja · clic derecho: soltar todo"><img src="${rutaImagen(MUNICIONES[m].img)}"><b>${inv.municion[m]}</b></div>`;
-        p += `</div><p class="ayuda-panel">Materiales y munición: clic para soltar una parte, clic derecho para soltarlo todo · <b>Tab</b> cierra</p>`;
+        p += `</div><p class="ayuda-panel">Materiales y munición: clic para soltar una parte, clic derecho para soltarlo todo · <b>${this.tecla("inventario")}</b> cierra</p>`;
         this.panel.innerHTML = p;
       }
     }

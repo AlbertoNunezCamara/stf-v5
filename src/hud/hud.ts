@@ -5,6 +5,7 @@ import { Personaje } from "../sim/personaje";
 import { Mundo } from "../world/mundo";
 import { Tormenta } from "../sim/tormenta";
 import { FASES, ESCALA_RELOJ } from "../data/tormenta";
+import type { Accion } from "../game/entrada";
 
 const reloj = (s: number) => { const t = Math.max(0, Math.ceil(s)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
 const RUMBOS = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"];
@@ -28,6 +29,7 @@ export class Hud {
   private muerte: HTMLDivElement;
   private golpes: HTMLDivElement;
   private ayuda: HTMLDivElement;
+  private botonControles: HTMLButtonElement;
   private indic: HTMLDivElement;
   private feed: HTMLDivElement;
   private equipo: HTMLDivElement;
@@ -52,11 +54,27 @@ export class Hud {
     this.equipo.style.display = "none";
     this.muerte = div("muerte", "");
     this.muerte.style.display = "none";
-    this.ayuda = div("ayuda", "<b>WASD</b> moverse · <b>Shift</b> sprint · <b>Espacio</b> saltar · <b>Ctrl</b> agacharse<br>" +
-      "<b>Q</b> muro · <b>Z</b> suelo · <b>C</b> rampa · <b>V</b> cono · <b>Clic derecho</b> (construyendo) cambiar material · <b>G</b> editar (clic en casillas, <b>G</b> confirma, <b>R</b> la deja entera)<br>" +
-      "<b>Clic</b> disparar / pico · <b>Clic derecho</b> apuntar · <b>R</b> recargar · <b>E</b> recoger / abrir cofre · <b>F</b> pico · <b>1-5</b> o rueda casillas · <b>Tab</b> inventario<br>" +
-      "<b>F8</b> cámara libre (Espacio/Ctrl sube/baja) · <b>T</b> ir al siguiente spot · <b>P</b> reiniciar · <b>F2</b> solos/dúos · <b>F4</b> tipo de torneo · <b>F3</b> datos · <b>Esc</b> soltar ratón");
+    this.ayuda = div("ayuda");
+    this.botonControles = document.createElement("button");
+    this.botonControles.className = "boton-controles";
+    this.botonControles.textContent = "⚙ Controles";
+    raiz.appendChild(this.botonControles);
   }
+
+  /** Ayuda de controles con las teclas asignadas (t da el nombre de la tecla de cada acción). */
+  ayudaControles(t: (a: Accion) => string) {
+    const b = (a: Accion) => `<b>${t(a)}</b>`;
+    const mov = (["adelante", "izquierda", "atras", "derecha"] as Accion[]).map(t).join("");
+    const casillas = (["casilla1", "casilla2", "casilla3", "casilla4", "casilla5"] as Accion[]).map(t).join(" ");
+    this.ayuda.innerHTML =
+      `<b>${mov.length === 4 ? mov : (["adelante", "izquierda", "atras", "derecha"] as Accion[]).map(t).join(" ")}</b> moverse · ${b("sprint")} sprint · ${b("saltar")} saltar · ${b("agachar")} agacharse<br>` +
+      `${b("muro")} muro · ${b("suelo")} suelo · ${b("rampa")} rampa · ${b("cono")} cono · ${b("apuntar")} (construyendo) cambiar material · ${b("editar")} editar (clic en casillas, ${b("editar")} confirma, ${b("recargar")} la deja entera)<br>` +
+      `${b("disparar")} disparar / pico · ${b("apuntar")} apuntar · ${b("recargar")} recargar · ${b("interactuar")} recoger / abrir cofre · ${b("pico")} pico · <b>${casillas}</b>, ${b("siguiente")} y ${b("anterior")} casillas · ${b("inventario")} inventario<br>` +
+      `${b("camaraLibre")} cámara libre (${b("subir")} / ${b("bajar")} sube y baja) · ${b("teletransporte")} ir al siguiente spot · ${b("reiniciar")} reiniciar · ${b("formato")} solos/dúos · ${b("torneo")} tipo de torneo · ${b("depuracion")} datos · ${b("controles")} controles · <b>Esc</b> soltar ratón`;
+  }
+
+  /** Qué hace el botón "⚙ Controles". */
+  alPulsarControles(f: () => void) { this.botonControles.onclick = (ev) => { ev.stopPropagation(); f(); }; }
 
   /** Mensaje de ayuda contextual en la parte baja de la pantalla ("" lo oculta). */
   indicacion(html: string) {
@@ -131,7 +149,8 @@ export class Hud {
   actualizar(dt: number, p: Personaje, libre: boolean, mundo: Mundo, bloqueado: boolean, info: { calls: number; triangles: number }) {
     this.fps += (1 / Math.max(dt, 1e-4) - this.fps) * 0.05;
     this.aviso.style.display = bloqueado ? "none" : "";
-    this.ayuda.style.display = bloqueado ? "none" : "";   // los controles se ven solo con el juego en pausa
+    this.ayuda.style.display = bloqueado ? "none" : "";
+    this.botonControles.style.display = bloqueado ? "none" : "";   // los controles se ven solo con el juego en pausa
     this.mira.style.display = "none";   // la mira la dibuja el HUD del inventario según el objeto
 
     // zona: spot más cercano dentro de su radio
