@@ -210,19 +210,25 @@ export class Partida {
     }
   }
 
-  /** Entra a editar la pieza propia que hay bajo la mira. */
-  private entrarEdicion() {
+  /** Pieza construida bajo la mira, al alcance de edición (y lo que haya golpeado el rayo). */
+  private piezaApuntada(): { p: PiezaC | undefined; col: number; punto: THREE.Vector3 } {
     const cam = this.esc.camara.position, dir = this.dirCamara(), j = this.jugador;
     const distCam = cam.distanceTo(new THREE.Vector3(j.pos.x, j.pos.y + j.alturaOjos, j.pos.z));
-    const r = this.mundo.colision.rayo(cam.x, cam.y, cam.z, dir.x, dir.y, dir.z, distCam + 6);
+    const r = this.mundo.colision.rayo(cam.x, cam.y, cam.z, dir.x, dir.y, dir.z, distCam + 8);
     const id = r.col >= 0 ? Construccion.idDeColisionador(this.mundo.colision.cols[r.col].pieza) : -1;
-    const p = id >= 0 ? this.obra.piezas.get(id) : undefined;
-    if (!p) { this.hudInv.aviso(r.col >= 0 && this.mundo.colision.cols[r.col].pieza >= 0 ? "Solo puedes editar tus construcciones" : "Apunta a una de tus construcciones"); return; }
+    return { p: id >= 0 ? this.obra.piezas.get(id) : undefined, col: r.col, punto: cam.clone().addScaledVector(dir, r.t) };
+  }
+
+  /** Entra a editar la pieza propia que hay bajo la mira. */
+  private entrarEdicion() {
+    const { p, col } = this.piezaApuntada();
+    if (!p) { this.hudInv.aviso(col >= 0 && this.mundo.colision.cols[col].pieza >= 0 ? "Solo puedes editar tus construcciones" : "Apunta a una de tus construcciones"); return; }
     if (p.dueno !== 0) { this.hudInv.aviso("Solo puedes editar tus construcciones o las de tu equipo"); return; }
     this.modoPrevio = this.modo === "construir" ? "construir" : "armas";
     this.modo = "editar";
     this.editando = { pieza: p, marcas: Array.isArray(p.edicion) ? 0 : p.edicion, camino: [], arrastre: null, ultima: -1 };
     this.rejilla.abrir(p.hueco);
+    if (p.hueco.tipo === "rampa" || p.hueco.tipo === "cono") this.vistaObra.transparente = p.id;
   }
 
   /** Sale de la edición; si aplicar, guarda lo marcado (si es una edición válida). */
@@ -238,6 +244,7 @@ export class Partida {
       }
     }
     this.editando = null;
+    this.vistaObra.transparente = -1;
     this.rejilla.cerrar();
     if (this.modo === "editar") this.modo = this.modoPrevio;
   }
@@ -548,6 +555,19 @@ export class Partida {
       if (Math.hypot(x - j.pos.x, y - j.pos.y, z - j.pos.z) < 9) barras.push({ x, y, z, vida: Math.max(0, vidaPieza(p)), max: p.vidaMax });
     }
     if (this.obra.rotas.length) { for (const r of this.obra.rotas) this.sonido.tocar("rotura", Math.hypot(r.x - j.pos.x, r.z - j.pos.z)); this.obra.rotas.length = 0; }
+    // botón "G Editar" sobre la pieza propia apuntada (y se ilumina, para saber cuál se va a editar)
+    let editable: { x: number; y: number; z: number } | null = null;
+    this.vistaObra.resaltada = -1;
+    if (enTierra && !this.libre && this.modo !== "editar" && this.obra.piezas.size) {
+      const { p, punto } = this.piezaApuntada();
+      if (p && p.dueno === 0) {
+        const c = cajaHueco(p.hueco);
+        editable = { x: (c[0] + c[3]) / 2, y: (c[1] + c[4]) / 2, z: (c[2] + c[5]) / 2 };
+        if (p.hueco.tipo !== "muro") editable = { x: punto.x, y: punto.y + 0.6, z: punto.z };
+        this.vistaObra.resaltada = p.id;
+      }
+    }
+    this.hudInv.editable(editable, this.esc.camara, innerWidth, innerHeight);
     this.vistaObra.actualizar();
     this.hudInv.obra(this.modo === "construir" ? this.piezaSel : this.modo === "editar" ? "editar" : null, this.materialSel, dt);
     this.hudInv.estructuras(barras, cam, window.innerWidth, window.innerHeight);

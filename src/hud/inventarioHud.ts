@@ -36,6 +36,9 @@ export class HudInventario {
     this.barra = div("barra-inv");
     this.barraObra = div("barra-obra");
     this.avisoEl = div("aviso-obra");
+    this.editarEl = div("boton-editar", `<span class="tecla">G</span>Editar`);
+    this.editarEl.style.display = "none";
+    this.numeros.appendChild(this.editarEl);
     this.recursos = div("recursos");
     this.uso = div("uso", `<div class="uso-barra"><div class="uso-relleno"></div></div><span></span>`);
     this.usoRelleno = this.uso.querySelector(".uso-relleno")!;
@@ -64,6 +67,15 @@ export class HudInventario {
   private barraObra: HTMLDivElement;
   private avisoEl: HTMLDivElement;
   private tAviso = 0;
+  private editarEl: HTMLDivElement;
+
+  /** Botón "G Editar" sobre la pieza propia apuntada (null = ocultarlo). */
+  editable(p: { x: number; y: number; z: number } | null, camara: THREE.Camera, ancho: number, alto: number) {
+    if (p) this.v.set(p.x, p.y, p.z).project(camara);
+    if (!p || this.v.z > 1 || Math.abs(this.v.x) > 1.1 || Math.abs(this.v.y) > 1.1) { this.editarEl.style.display = "none"; return; }
+    this.editarEl.style.display = "";
+    this.editarEl.style.transform = `translate(${(this.v.x * 0.5 + 0.5) * ancho}px, ${(-this.v.y * 0.5 + 0.5) * alto}px) translate(-50%, -50%)`;
+  }
   private firmaObra = "";
 
   /** Mensaje breve en el centro (ediciones no válidas, sin materiales...). */

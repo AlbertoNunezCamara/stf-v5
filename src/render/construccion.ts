@@ -58,16 +58,48 @@ export function geometriaFormas(formas: Primitiva[]): THREE.BufferGeometry {
 }
 
 const ESTILO: Record<IdMaterial, string> = { madera: "tablas", piedra: "piedra", metal: "metal" };
-const matsHechos = new Map<IdMaterial, THREE.Material>();
-const matsObra = new Map<IdMaterial, THREE.Material>();
-function materialPieza(m: IdMaterial, terminada: boolean): THREE.Material {
-  const cache = terminada ? matsHechos : matsObra;
-  let mat = cache.get(m);
+
+/**
+ * Huecos para ver a través (en coordenadas del mundo, sobre el plano dominante de cada cara):
+ * madera, rendijas entre tablas (muchas); piedra, alguna junta abierta entre bloques (pocas); metal, ninguno.
+ */
+const HUECOS: Record<IdMaterial, string> = {
+  madera: `
+    float filaH = floor((pcH.y - 0.25) / 0.5);
+    if (fract((pcH.y - 0.25) / 0.5) < 0.3 && fract(pcH.x / 1.3 + filaH * 0.37) < 0.55) discard;`,
+  piedra: `
+    float filaH = floor((pcH.y - 0.25) / 0.6);
+    float colH = floor(pcH.x / 1.1 + filaH * 0.5);
+    float azH = fract(sin(dot(vec2(filaH, colH), vec2(12.9898, 78.233))) * 43758.5453);
+    if (fract((pcH.y - 0.25) / 0.6) < 0.2 && azH > 0.72 && fract(pcH.x / 1.1 + filaH * 0.5) > 0.12 && fract(pcH.x / 1.1 + filaH * 0.5) < 0.88) discard;`,
+  metal: "",
+};
+
+/** hecha · obra (construyéndose) · resaltada (apuntada para editar) · transparente (editando cono o rampa) */
+type EstadoPieza = "hecha" | "obra" | "resaltada" | "transparente";
+const matsPieza = new Map<string, THREE.Material>();
+function materialPieza(m: IdMaterial, estado: EstadoPieza): THREE.Material {
+  const k = m + estado;
+  let mat = matsPieza.get(k);
   if (!mat) {
     const t = materialTriplanar(ESTILO[m]);
     t.side = THREE.DoubleSide;
-    if (!terminada) { t.transparent = true; t.opacity = 0.6; t.emissive.set(0x2a6aff); t.emissiveIntensity = 0.35; t.depthWrite = false; }
-    cache.set(m, (mat = t));
+    if (estado === "obra") { t.transparent = true; t.opacity = 0.6; t.emissive.set(0x2a6aff); t.emissiveIntensity = 0.35; t.depthWrite = false; }
+    if (estado === "resaltada") { t.emissive.set(0x5ab0ff); t.emissiveIntensity = 0.25; }
+    if (estado === "transparente") { t.transparent = true; t.opacity = 0.35; t.depthWrite = false; }
+    const tri = t.onBeforeCompile;
+    t.onBeforeCompile = (sh, r) => {
+      tri.call(t, sh, r);
+      if (!HUECOS[m]) return;
+      sh.fragmentShader = sh.fragmentShader.replace("#include <clipping_planes_fragment>", `#include <clipping_planes_fragment>
+        {
+          vec3 nH = abs(normalize(vTriNrm));
+          vec2 pcH = nH.x > nH.y && nH.x > nH.z ? vTriPos.zy : (nH.y > nH.z ? vTriPos.xz : vTriPos.xy);
+          ${HUECOS[m]}
+        }`);
+    };
+    t.customProgramCacheKey = () => "triplanar-obra-" + m;
+    matsPieza.set(k, (mat = t));
   }
   return mat;
 }
@@ -77,6 +109,9 @@ export class VistaConstruccion {
   readonly grupo = new THREE.Group();
   private mallas = new Map<number, { malla: THREE.Mesh; version: number; terminada: boolean }>();
   private version = -1;
+  /** Pieza apuntada que se puede editar (se ilumina) y pieza que se edita (cono o rampa: se ve transparente). */
+  resaltada = -1;
+  transparente = -1;
 
   constructor(private c: Construccion) { this.grupo.name = "construcciones"; }
 
@@ -88,16 +123,18 @@ export class VistaConstruccion {
         const v = this.mallas.get(p.id);
         if (v && v.version === p.version) continue;
         if (v) { this.grupo.remove(v.malla); v.malla.geometry.dispose(); }
-        const malla = new THREE.Mesh(geometriaFormas(formasPieza(p.hueco, p.edicion).visual), materialPieza(p.material, p.progreso >= 1));
+        const malla = new THREE.Mesh(geometriaFormas(formasPieza(p.hueco, p.edicion).visual), materialPieza(p.material, "hecha"));
         malla.castShadow = malla.receiveShadow = true;
         this.grupo.add(malla);
         this.mallas.set(p.id, { malla, version: p.version, terminada: p.progreso >= 1 });
       }
     }
-    // al terminar de construirse pasa al material opaco
     for (const [id, v] of this.mallas) {
       const p = this.c.piezas.get(id);
-      if (p && !v.terminada && p.progreso >= 1) { v.terminada = true; v.malla.material = materialPieza(p.material, true); }
+      if (!p) continue;
+      const estado: EstadoPieza = id === this.transparente ? "transparente" : p.progreso < 1 ? "obra" : id === this.resaltada ? "resaltada" : "hecha";
+      v.malla.material = materialPieza(p.material, estado);
+      v.malla.castShadow = estado !== "transparente";
     }
   }
 }
@@ -125,9 +162,10 @@ export class Fantasma {
 export class RejillaEdicion {
   readonly grupo = new THREE.Group();
   private casillas: THREE.Mesh[] = [];
-  private matNormal = new THREE.MeshBasicMaterial({ color: 0x5ab0ff, transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide });
-  private matMarcada = new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide });
-  private matEncima = new THREE.MeshBasicMaterial({ color: 0xbfe2ff, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide });
+  // sin prueba de profundidad: la rejilla se ve aunque quede dentro de la pieza o del terreno
+  private matNormal = new THREE.MeshBasicMaterial({ color: 0x5ab0ff, transparent: true, opacity: 0.28, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
+  private matMarcada = new THREE.MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.6, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
+  private matEncima = new THREE.MeshBasicMaterial({ color: 0xbfe2ff, transparent: true, opacity: 0.45, depthWrite: false, depthTest: false, side: THREE.DoubleSide });
   private ray = new THREE.Raycaster();
 
   constructor() { this.grupo.visible = false; this.grupo.userData.sinAO = true; this.grupo.renderOrder = 3; }
@@ -140,6 +178,7 @@ export class RejillaEdicion {
       const m = new THREE.Mesh(g, this.matNormal);
       m.userData.celda = celda;
       m.userData.sinAO = true;
+      m.renderOrder = 5;
       this.casillas.push(m);
       this.grupo.add(m);
     };
@@ -153,7 +192,8 @@ export class RejillaEdicion {
       }
     } else {
       const m = W / 2;
-      const altura = h.tipo === "suelo" ? y : h.tipo === "rampa" ? y + H / 2 : y + 1;
+      // suelos en su losa; conos y rampas, en el suelo de su celda (la pieza se ve transparente encima)
+      const altura = y;
       for (let qq = 0; qq < 4; qq++) {
         const g = new THREE.BoxGeometry(m - sep, 0.12, m - sep).translate(x0 + ((qq & 1) + 0.5) * m, altura + 0.03, z0 + ((qq >> 1) + 0.5) * m);
         add(g, qq);
