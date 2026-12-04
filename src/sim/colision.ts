@@ -49,9 +49,17 @@ export class MundoColision {
     this.sello = new Uint32Array(this.cols.length);
   }
 
-  agregarCilindro(x: number, z: number, r: number, y0: number, y1: number) {
+  /** Quita un colisionador (pieza rota): deja de tocar rayos, suelos y paredes. */
+  desactivar(k: number) {
+    const c = this.cols[k];
+    c.y0 = c.y1 = -1e6; c.hx = c.hz = 0;
+  }
+
+  agregarCilindro(x: number, z: number, r: number, y0: number, y1: number): number {
+    const idx = this.cols.length;
     this.agregar({ tipo: TipoCol.Cilindro, cx: x, cz: z, c: 1, s: 0, hx: r, hz: r, y0, y1, grosor: 0, pieza: -1 });
     if (this.sello.length < this.cols.length) this.sello = new Uint32Array(this.cols.length * 2);
+    return idx;
   }
 
   private agregar(col: Colisionador) {

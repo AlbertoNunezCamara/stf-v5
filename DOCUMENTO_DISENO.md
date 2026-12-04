@@ -183,7 +183,7 @@ Cada fase tiene un **límite de jugadores vivos** (L). Si hay más vivos que el 
 Todo está definido en datos (`src/data/`): añadir un arma o una curación nueva es añadir una entrada.
 
 ### Rarezas
-Común · Poco común · Raro · Épico · Legendario.
+Común · Especial · Super especial · Épica · Legendaria (gris, verde, azul, morado, naranja).
 
 ### Armas del MVP
 | Arma | Comportamiento |
@@ -410,12 +410,12 @@ escalón máximo 0,55 m · pendiente máxima ≈ 49° · altura de piso 4 m · e
 
 ### Hito 2: Ciclo de partida
 - [x] Transporte con ruta aleatoria (un dirigible propio), salto, caída libre con picado y paracaídas
-- [ ] Cofres, botín en el suelo, munición, materiales
-- [ ] Escopeta y fusil (5 rarezas), proyectiles visibles, números de daño
-- [ ] Curaciones, vida y escudo, inventario
+- [x] Cofres, botín en el suelo, munición, materiales
+- [x] Escopeta y fusil (5 rarezas), proyectiles visibles, números de daño
+- [x] Curaciones, vida y escudo, inventario
 - [x] Tormenta por fases (muro visible, daño por segundo, aviso de fase y distancia a la zona segura; surge pendiente de los bots)
-- [ ] Destrucción del entorno y recogida de materiales
-- [ ] Sonidos básicos
+- [x] Destrucción del entorno y recogida de materiales
+- [x] Sonidos básicos
 
 ### Hito 3: Construcción y edición
 - [ ] Muro, suelo, rampa y cono en rejilla, 3 materiales, turbo build
@@ -476,3 +476,8 @@ escalón máximo 0,55 m · pendiente máxima ≈ 49° · altura de piso 4 m · e
 | 2026-12-04 | Surge: 25 de daño cada 5 s a cada jugador que va por debajo con el surge ACTIVO (gasta escudo y luego vida). Implementado en `src/sim/surge.ts`; se verá en partida cuando haya bots |
 | 2026-12-04 | Transporte inicial: dirigible de diseño propio que cruza la isla en línea recta a 110 m y 20 m/s (25 s de ruta) por una ruta distinta cada partida; se salta con Espacio y al final de la ruta saltan todos. Caída libre a 20 m/s (32 m/s en picado), paracaídas que se abre con Espacio o solo a 30 m del suelo y baja a 4,5 m/s. La tormenta empieza 12 s después de acabar la ruta |
 | 2026-12-04 | Tormenta y salto: se marca en el suelo un anillo blanco con la próxima zona; la tormenta hace su primer daño tras 1 s fuera y solo quita vida; el surge quita escudo y luego vida. Dirigible a 150 m; caída libre 18 m/s (17 m/s horizontal), planeo 15 m/s horizontal y 4 m/s de descenso: con el paracaídas abierto todo el rato se llega a cualquier punto de la isla (margen calculado ≥ 34 m) |
+| 2026-12-04 | Tormenta: anillo de la próxima zona más fino (0,24 m); diámetro inicial 600 m (cubre la isla, el primer cierre ya no es tan rápido); los relojes del HUD van en tiempo real |
+| 2026-12-04 | Rarezas con los nombres de las imágenes del usuario: Común, Especial, Super especial, Épica, Legendaria. Imágenes de armas, curas, munición y materiales en `public/img/objetos/`. Curación nueva: Salpicón saludable (+20 de vida y lo que sobre, escudo; 1 s; pila 4) |
+| 2026-12-04 | Botín e inventario: cofres bajo techo en los spots (4 o 7 por spot, sin armas comunes) y objetos en el suelo con su munición; E recoge o abre, la munición y los materiales se recogen solos; pico (F) + 5 casillas (1-5 o rueda), Tab abre el inventario (clic en dos casillas para cambiarlas, clic derecho suelta). Recargar pasa a R y reiniciar a P |
+| 2026-12-04 | Armas: escopeta (10 perdigones, cabeza ×1,8) y fusil automático (cabeza ×1,5, primer disparo preciso), proyectiles visibles sin caída; los perdigones de un disparo se suman en un número (blanco cuerpo, amarillo cabeza, azul escudo). Hasta que haya bots, cada spot tiene una diana de práctica (100 de vida + 50 de escudo, reaparece a los 4 s) |
+| 2026-12-04 | Destrucción: cada muro se rompe entero con su fachada (madera 150, piedra 300, metal 450 de vida); el pico hace 50 y da 4-8 de material; las balas también rompen. Árboles y rocas dan material pero aún no se rompen. Al reiniciar se reconstruye todo. Sonidos básicos sintetizados con Web Audio |

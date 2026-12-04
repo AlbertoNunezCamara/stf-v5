@@ -6,15 +6,22 @@ import { Pieza } from "../world/piezas";
 
 const RUTA = import.meta.env.BASE_URL + "modelos/pueblo/";
 
-export async function crearMallasModelos(piezas: Pieza[]): Promise<THREE.Group> {
+export interface MallasModelos {
+  grupo: THREE.Group;
+  /** Para cada pieza "modelo": sus instancias (una por submalla), para ocultarla al romperse. */
+  ref: Map<number, { malla: THREE.InstancedMesh; id: number }[]>;
+}
+
+export async function crearMallasModelos(piezas: Pieza[]): Promise<MallasModelos> {
   const grupo = new THREE.Group();
   grupo.name = "modelos";
-  const porModelo = new Map<string, Pieza[]>();
-  for (const p of piezas) if (p.forma === "modelo" && p.modelo) {
+  const ref: MallasModelos["ref"] = new Map();
+  const porModelo = new Map<string, number[]>();
+  piezas.forEach((p, i) => { if (p.forma === "modelo" && p.modelo) {
     let l = porModelo.get(p.modelo);
     if (!l) porModelo.set(p.modelo, (l = []));
-    l.push(p);
-  }
+    l.push(i);
+  } });
   const cargador = new GLTFLoader();
   const materiales = new Map<string, THREE.Material>();   // compartidos entre modelos (mismo nombre = mismo material)
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), pos = new THREE.Vector3(), esc = new THREE.Vector3();
@@ -33,7 +40,11 @@ export async function crearMallasModelos(piezas: Pieza[]): Promise<THREE.Group> 
         let geo = malla.geometry;
         if (grupos.length > 1) { geo = geo.clone(); geo.clearGroups(); geo.setDrawRange(g.start, g.count); }
         const im = new THREE.InstancedMesh(geo, mat, lista.length);
-        lista.forEach((p, i) => {
+        lista.forEach((pi, i) => {
+          const p = piezas[pi];
+          let r = ref.get(pi);
+          if (!r) ref.set(pi, (r = []));
+          r.push({ malla: im, id: i });
           e.set(0, p.yaw, 0);
           q.setFromEuler(e);
           im.setMatrixAt(i, m4.compose(pos.set(p.x, p.y, p.z), q, esc.set(p.sx, p.sy, p.sz)).multiply(malla.matrixWorld));
@@ -45,5 +56,5 @@ export async function crearMallasModelos(piezas: Pieza[]): Promise<THREE.Group> 
       }
     });
   }));
-  return grupo;
+  return { grupo, ref };
 }

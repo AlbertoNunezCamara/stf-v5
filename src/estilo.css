@@ -36,3 +36,39 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1720; f
 .muerte span b { font-size: 18px; color: #ffd34f; }
 .indicacion { position: absolute; bottom: 90px; left: 50%; transform: translateX(-50%); font-size: 17px; background: #000a; padding: 8px 16px; border-radius: 8px; max-width: 90%; text-align: center; }
 .indicacion b { color: #ffd34f; }
+
+/* ---- Inventario y combate ---- */
+.barra-inv { position: absolute; right: 24px; bottom: 22px; display: flex; gap: 6px; align-items: flex-end; flex-wrap: wrap; justify-content: flex-end; max-width: 520px; }
+.barra-inv .nombre-obj { width: 100%; text-align: right; font-weight: 700; font-size: 15px; text-shadow: 0 1px 3px #000; margin-bottom: 2px; }
+.casilla { position: relative; width: 64px; height: 64px; border-radius: 8px; background: rgba(15, 20, 30, 0.55); border: 2px solid rgba(255, 255, 255, 0.18); overflow: hidden; box-sizing: border-box; }
+.casilla img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.casilla[style*="--rareza"] { border-color: var(--rareza); box-shadow: inset 0 -14px 18px -10px var(--rareza); }
+.casilla.sel { transform: translateY(-8px); outline: 3px solid #fff; outline-offset: -1px; }
+.casilla.elegida { outline: 3px dashed #ffd84a; }
+.casilla .tecla { position: absolute; left: 4px; top: 2px; font-size: 11px; font-weight: 700; text-shadow: 0 1px 2px #000; }
+.casilla .cuenta { position: absolute; right: 4px; bottom: 2px; font-size: 14px; font-weight: 800; text-shadow: 0 1px 3px #000; }
+.casilla .cuenta small { font-size: 10px; opacity: 0.8; }
+.casilla.pico .icono-pico { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 30px; }
+.recursos { position: absolute; right: 24px; bottom: 112px; display: flex; gap: 10px; }
+.recurso { display: flex; align-items: center; gap: 4px; font-size: 14px; text-shadow: 0 1px 3px #000; }
+.recurso img { width: 26px; height: 26px; border-radius: 5px; object-fit: cover; }
+.uso { position: absolute; left: 50%; top: 62%; transform: translateX(-50%); text-align: center; font-weight: 700; text-shadow: 0 1px 3px #000; }
+.uso-barra { width: 220px; height: 8px; border-radius: 4px; background: rgba(0, 0, 0, 0.45); overflow: hidden; margin-bottom: 4px; }
+.uso-relleno { height: 100%; background: #fff; }
+.panel-inv { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: auto; background: rgba(12, 18, 30, 0.88); border-radius: 14px; padding: 18px 24px; min-width: 420px; }
+.panel-inv h2 { margin: 0 0 12px; font-size: 20px; }
+.panel-inv .fila { display: flex; gap: 8px; flex-wrap: wrap; }
+.panel-inv .casilla { width: 82px; height: 82px; cursor: pointer; }
+.panel-inv .recurso.boton { cursor: pointer; background: rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 6px 10px; }
+.panel-inv .recurso.boton:hover, .panel-inv .casilla:hover { filter: brightness(1.25); }
+.ayuda-panel { font-size: 12px; opacity: 0.75; margin: 8px 0 10px; }
+.numeros-dano { position: absolute; inset: 0; overflow: hidden; }
+.num-dano { position: absolute; left: 0; top: 0; font-weight: 900; font-size: 26px; color: #fff; text-shadow: 0 0 3px #000, 0 2px 4px #000; will-change: transform; }
+.num-dano.cabeza { color: #ffd23a; font-size: 30px; }
+.num-dano.escudo { color: #5cb8ff; }
+.marca-impacto { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; transform: translate(-50%, -50%) rotate(45deg); opacity: 0;
+  background: linear-gradient(#fff, #fff) center/2px 100% no-repeat, linear-gradient(#fff, #fff) center/100% 2px no-repeat;
+  -webkit-mask: radial-gradient(circle, transparent 5px, #000 6px); mask: radial-gradient(circle, transparent 5px, #000 6px); }
+.marca-impacto.activa { animation: marca 0.25s ease-out; }
+.marca-impacto.cabeza { filter: sepia(1) saturate(6) hue-rotate(5deg); }
+@keyframes marca { from { opacity: 1; } to { opacity: 0; } }

@@ -16,6 +16,20 @@ import { Tormenta } from "../sim/tormenta";
 import { MuroTormenta, AnilloZona } from "../render/tormenta";
 import { Transporte } from "../sim/transporte";
 import { crearDirigible, crearParacaidas } from "../render/transporte";
+import { Inventario } from "../sim/inventario";
+import { Botin, ObjetoSuelo } from "../sim/botin";
+import { Proyectiles, Impacto } from "../sim/proyectiles";
+import { Destruccion } from "../sim/destruccion";
+import { VistaBotin, VistaProyectiles, VistaRoturas } from "../render/botin";
+import { MallasPiezas } from "../render/piezas";
+import { MallasModelos } from "../render/modelos";
+import { HudInventario } from "../hud/inventarioHud";
+import { Sonidos } from "../hud/sonido";
+import { Azar } from "../core/mates";
+import { PICO, nombreObjeto, IdMaterial } from "../data/objetos";
+
+/** Dianas de práctica (una por spot) para probar armas y números de daño hasta que lleguen los bots. */
+const DIANA = { vida: 100, escudo: 50, reaparece: 4 };
 
 export class Partida {
   private jugador: Personaje;
@@ -39,8 +53,35 @@ export class Partida {
   private aBordo = true;
   private dirigible = crearDirigible();
   private paracaidas = crearParacaidas();
+  private inv = new Inventario();
+  private botin!: Botin;
+  private vistaBotin?: VistaBotin;
+  private proy = new Proyectiles();
+  private vistaProy = new VistaProyectiles(this.proy);
+  private destruccion: Destruccion;
+  private roturas: VistaRoturas;
+  private hudInv: HudInventario;
+  private sonido = new Sonidos();
+  private az = new Azar(12345);
+  private dianas: { p: Personaje; modelo: ModeloJugador; muerta: number; x: number; z: number }[] = [];
+  private impactos: Impacto[] = [];
 
-  constructor(private mundo: Mundo, private esc: Escena, private agua: Agua, private entrada: Entrada, private hud: Hud) {
+  constructor(private mundo: Mundo, private esc: Escena, private agua: Agua, private entrada: Entrada, private hud: Hud,
+    mallas: { piezas: MallasPiezas; modelos: MallasModelos }) {
+    this.destruccion = new Destruccion(mundo.piezas, mundo.colision);
+    this.roturas = new VistaRoturas(mallas.piezas, mallas.modelos);
+    const delante = () => ({ x: this.jugador.pos.x - Math.sin(this.jugador.yaw) * 1.2, y: this.jugador.pos.y, z: this.jugador.pos.z - Math.cos(this.jugador.yaw) * 1.2 });
+    this.hudInv = new HudInventario(document.getElementById("hud")!, () => this.inv, {
+      soltarCasilla: (i) => { const o = this.inv.sacar(i); if (o) { const d = delante(); this.botin.soltar(o, d.x, d.y, d.z); } },
+      soltarMunicion: (m, n) => {
+        n = Math.min(n, this.inv.municion[m]); if (n <= 0) return;
+        this.inv.municion[m] -= n; const d = delante(); this.botin.soltar({ tipo: "municion", municion: m, cantidad: n }, d.x, d.y, d.z);
+      },
+      soltarMaterial: (m, n) => {
+        n = Math.min(n, this.inv.materiales[m]); if (n <= 0) return;
+        this.inv.materiales[m] -= n; const d = delante(); this.botin.soltar({ tipo: "material", material: m, cantidad: n }, d.x, d.y, d.z);
+      },
+    });
     const j = mundo.datos.json;
     this.destinos = j.spots.map((s) => ({ nombre: s.nombre, x: s.x, z: s.z }));
     const inicio = this.destinos[1] ?? { x: 300, z: 300 };
@@ -51,7 +92,15 @@ export class Partida {
     const ter = mundo.datos.terreno;
     // el anillo sigue el terreno y el agua
     this.anillo = new AnilloZona((x, z) => Math.max(ter.altura(x, z), ter.nivelAgua(x, z), 0));
-    esc.escena.add(this.muro.malla, this.anillo.malla, this.dirigible, this.paracaidas);
+    esc.escena.add(this.muro.malla, this.anillo.malla, this.dirigible, this.paracaidas, this.vistaProy.malla);
+    // dianas de práctica junto al centro de cada spot
+    for (const sp of j.spots) {
+      const x = sp.x + 4, z = sp.z - 3;
+      const d = new Personaje(x, 0, z);
+      const modelo = new ModeloJugador({ piel: 0xc9b48a, camiseta: 0xc0392b, pantalon: 0xe8e2d0, botas: 0x4a3a2a, pelo: 0xc0392b });
+      esc.escena.add(modelo.raiz);
+      this.dianas.push({ p: d, modelo, muerta: 0, x, z });
+    }
     this.nuevaPartida();
   }
 
@@ -69,6 +118,107 @@ export class Partida {
     this.tiempoPartida = 0;
     this.jugador.vida = 100;
     this.jugador.escudo = 0;
+    // inventario vacío, botín nuevo y edificios enteros otra vez
+    this.inv = new Inventario();
+    this.proy.lista.length = 0;
+    this.destruccion.reiniciar();
+    this.roturas.restaurar();
+    if (this.vistaBotin) this.esc.escena.remove(this.vistaBotin.grupo);
+    this.botin = new Botin(this.mundo.colision, this.mundo.datos.json.spots, semilla);
+    this.vistaBotin = new VistaBotin(this.botin);
+    this.esc.escena.add(this.vistaBotin.grupo);
+    for (const d of this.dianas) this.revivirDiana(d);
+  }
+
+  private revivirDiana(d: { p: Personaje; muerta: number; x: number; z: number }) {
+    const col = this.mundo.colision;
+    const y = col.superficie(d.x, d.z, this.mundo.datos.terreno.altura(d.x, d.z) + 1.5);
+    d.p.pos.x = d.p.prev.x = d.x; d.p.pos.z = d.p.prev.z = d.z; d.p.pos.y = d.p.prev.y = y;
+    d.p.vida = DIANA.vida; d.p.escudo = DIANA.escudo; d.muerta = 0;
+  }
+
+  /** Dirección de la cámara (hacia donde apunta la mira). */
+  private dirCamara(): THREE.Vector3 { return this.esc.camara.getWorldDirection(new THREE.Vector3()); }
+
+  /** Dispara desde el jugador hacia el punto que hay bajo la mira. */
+  private disparar(d: { perdigones: number; dano: number; cabeza: number; dispersion: number; velocidad: number; alcance: number }) {
+    const cam = this.esc.camara.position, dir = this.dirCamara(), j = this.jugador;
+    const r = this.mundo.colision.rayo(cam.x, cam.y, cam.z, dir.x, dir.y, dir.z, 400);
+    const objetivo = cam.clone().addScaledVector(dir, Math.max(r.t, 4));
+    const ox = j.pos.x, oy = j.pos.y + j.alturaOjos - 0.15, oz = j.pos.z;
+    const base = objetivo.sub(new THREE.Vector3(ox, oy, oz)).normalize();
+    // base ortonormal para la dispersión
+    const u = new THREE.Vector3().crossVectors(base, new THREE.Vector3(0, 1, 0)).normalize(), w = new THREE.Vector3().crossVectors(u, base);
+    for (let k = 0; k < d.perdigones; k++) {
+      const a = this.az.rango(0, Math.PI * 2), m = d.dispersion * Math.sqrt(this.az.sig());
+      const v = base.clone().addScaledVector(u, Math.cos(a) * m).addScaledVector(w, Math.sin(a) * m).normalize();
+      this.proy.disparar(j, ox, oy, oz, v.x, v.y, v.z, d.velocidad, d.alcance, d.dano, d.cabeza);
+    }
+    this.sonido.tocar(d.perdigones > 1 ? "escopeta" : "fusil");
+  }
+
+  /** Golpe de pico: rompe piezas y saca materiales (también de árboles y rocas). */
+  private golpePico() {
+    const cam = this.esc.camara.position, dir = this.dirCamara(), j = this.jugador;
+    const distCam = cam.distanceTo(new THREE.Vector3(j.pos.x, j.pos.y + j.alturaOjos, j.pos.z));
+    const r = this.mundo.colision.rayo(cam.x, cam.y, cam.z, dir.x, dir.y, dir.z, distCam + PICO.alcance);
+    if (r.col < 0) return;
+    let mat: IdMaterial | null = this.mundo.naturales.get(r.col) ?? null;
+    const pieza = this.mundo.colision.cols[r.col].pieza;
+    if (pieza >= 0) {
+      mat = this.destruccion.material(pieza);
+      if (!mat) { this.sonido.tocar("vacio"); return; }
+      const resto = this.destruccion.danar(pieza, PICO.dano);
+      if (resto === 0) this.sonido.tocar("rotura");
+    }
+    if (!mat) return;
+    const n = this.az.entero(PICO.materiales[0], PICO.materiales[1]);
+    this.inv.recoger({ tipo: "material", material: mat, cantidad: n });
+    this.sonido.tocar("pico");
+    const p = cam.clone().addScaledVector(dir, r.t);
+    this.hudInv.numero(p.x, p.y, p.z, n, "cuerpo");
+  }
+
+  /** Aplica los impactos del tick: daño a jugadores (sumando perdigones) y a piezas. */
+  private aplicarImpactos() {
+    const porJugador = new Map<Personaje, { dano: number; cabeza: boolean; x: number; y: number; z: number }>();
+    for (const im of this.impactos) {
+      if (im.tipo === "jugador") {
+        const a = porJugador.get(im.p);
+        if (a) { a.dano += im.dano; a.cabeza ||= im.cabeza; }
+        else porJugador.set(im.p, { dano: im.dano, cabeza: im.cabeza, x: im.x, y: im.y, z: im.z });
+      } else if (im.col >= 0) {
+        const pieza = this.mundo.colision.cols[im.col].pieza;
+        if (pieza >= 0 && this.destruccion.danar(pieza, im.dano) === 0) this.sonido.tocar("rotura", Math.hypot(im.x - this.jugador.pos.x, im.z - this.jugador.pos.z));
+      }
+    }
+    for (const [p, a] of porJugador) {
+      const escudo = p.escudo > 0;
+      const hecho = p.danar(a.dano);
+      if (this.impactos.some((im) => im.dueno === this.jugador)) this.jugador.danoHecho += hecho;
+      this.hudInv.numero(a.x, a.y, a.z, a.dano, a.cabeza ? "cabeza" : escudo ? "escudo" : "cuerpo");
+      this.sonido.tocar(a.cabeza ? "cabeza" : escudo ? "escudo" : "impacto");
+    }
+    this.impactos.length = 0;
+  }
+
+  /** Recoge un objeto del suelo. Si es un arma y no cabe, la cambia por la que se lleva en la mano. */
+  private recoger(o: ObjetoSuelo) {
+    if (!this.inv.cabe(o.obj)) {
+      if (this.inv.sel < 0) return;
+      const fuera = this.inv.sacar(this.inv.sel)!;
+      this.botin.soltar(fuera, o.x, o.y, o.z);
+    }
+    const sel = this.inv.sel;
+    const resto = this.inv.recoger(o.obj);
+    this.botin.quitar(o);
+    if (resto) this.botin.soltar(resto, o.x, o.y, o.z);
+    // al recoger un arma o curación con el pico en la mano, se pasa a ella
+    if (sel < 0 && (o.obj.tipo === "arma" || o.obj.tipo === "cura")) {
+      const i = this.inv.casillas.findIndex((c) => c !== null && c.tipo === o.obj.tipo);
+      if (i >= 0 && o.obj.tipo === "arma") this.inv.seleccionar(i);
+    }
+    this.sonido.tocar("recoger");
   }
 
   /** Coloca al jugador sobre la superficie más alta libre en (x, z). */
@@ -111,6 +261,35 @@ export class Partida {
       this.soltarEn(d.x + 3, d.z + 3);
     }
 
+    // inventario
+    if (e.pulsada("inventario")) e.capturar(!this.hudInv.alternarPanel());
+    const enTierra = !this.aBordo && this.jugador.aire === "no" && this.jugador.vivo;
+    if (enTierra) {
+      if (e.pulsada("pico")) this.inv.seleccionar(-1);
+      (["casilla1", "casilla2", "casilla3", "casilla4", "casilla5"] as const).forEach((a, i) => { if (e.pulsada(a)) this.inv.seleccionar(i); });
+      if (e.pulsada("siguiente") || e.pulsada("anterior")) {
+        const paso = e.pulsada("siguiente") ? 1 : 5;
+        this.inv.seleccionar(((this.inv.sel + 1 + paso) % 6) - 1);
+      }
+    }
+    // recoger / abrir cofres (munición y materiales se recogen solos al pasar por encima)
+    let aviso = "";
+    if (enTierra) {
+      const j = this.jugador;
+      for (const o of [...this.botin.suelo]) if ((o.obj.tipo === "municion" || o.obj.tipo === "material") && Math.hypot(o.x - j.pos.x, o.y - j.pos.y, o.z - j.pos.z) < 1.3) this.recoger(o);
+      const cofre = this.botin.cofreCercano(j.pos.x, j.pos.y, j.pos.z);
+      const obj = cofre ? null : this.botin.cercano(j.pos.x, j.pos.y, j.pos.z);
+      if (cofre) {
+        aviso = "Pulsa <b>E</b> para abrir el cofre";
+        if (e.pulsada("interactuar")) { this.botin.abrir(cofre, this.az); this.sonido.tocar("cofre"); }
+      } else if (obj) {
+        const lleno = !this.inv.cabe(obj.obj);
+        aviso = lleno && this.inv.sel < 0 ? `Inventario lleno · elige una casilla para cambiarla por <b>${nombreObjeto(obj.obj)}</b>`
+          : `Pulsa <b>E</b> para ${lleno ? "cambiar por" : "recoger"} <b>${nombreObjeto(obj.obj)}</b>`;
+        if (e.pulsada("interactuar")) this.recoger(obj);
+      }
+    }
+
     const [mx, my] = e.raton();
     const adelante = (e.mantenida("adelante") ? 1 : 0) - (e.mantenida("atras") ? 1 : 0);
     const derecha = (e.mantenida("derecha") ? 1 : 0) - (e.mantenida("izquierda") ? 1 : 0);
@@ -146,6 +325,15 @@ export class Partida {
           j.saltarDelTransporte(this.transporte.vx * 0.4, this.transporte.vz * 0.4);
         }
       } else this.jugador.paso(this.mando, this.mundo.colision, DT);
+      // armas, pico y curaciones
+      const disparar = enTierra && e.bloqueado && !this.libre && e.mantenida("disparar");
+      const accion = this.inv.paso(DT, { disparar, recargar: enTierra && e.pulsada("recargar") && n === 0 }, this.jugador);
+      if (accion === "pico") this.golpePico();
+      else if (accion) this.disparar(accion);
+      const dianas = this.dianas.filter((d) => d.p.vivo).map((d) => d.p);
+      this.proy.paso(DT, this.mundo.colision, [this.jugador, ...dianas], this.impactos);
+      this.aplicarImpactos();
+      for (const d of this.dianas) if (!d.p.vivo && (d.muerta += DT) > DIANA.reaparece) this.revivirDiana(d);
       this.tormenta.paso(DT);
       this.tiempoPartida += DT;
       // daño de la tormenta: una vez por segundo mientras se esté fuera del círculo
@@ -189,13 +377,22 @@ export class Partida {
     actualizarNaturaleza(cam.position.x, cam.position.z);
     this.muro.actualizar(this.tormenta, this.tiempo);
     this.anillo.actualizar(this.tormenta);
+    if (this.destruccion.rotas.length) { this.roturas.ocultar(this.destruccion.rotas); this.destruccion.rotas.length = 0; }
+    this.vistaBotin!.actualizar(this.tiempo, cam);
+    this.vistaProy.actualizar();
+    for (const d of this.dianas) {
+      const cerca = d.p.vivo && Math.hypot(d.x - cam.position.x, d.z - cam.position.z) < 150;
+      d.modelo.raiz.visible = cerca;
+      if (cerca) d.modelo.actualizar(d.p, new THREE.Vector3(d.p.pos.x, d.p.pos.y, d.p.pos.z), dt);
+    }
     this.esc.dibujar(cam);
+    this.hudInv.actualizar(dt, cam, window.innerWidth, window.innerHeight);
 
-    this.hud.actualizar(dt, this.jugador, this.libre, this.mundo, e.bloqueado, this.esc.renderer.info.render);
+    this.hud.actualizar(dt, this.jugador, this.libre, this.mundo, e.bloqueado || this.hudInv.abierto, this.esc.renderer.info.render);
     this.hud.partida(this.jugador, this.tormenta, this.tiempoPartida, cam.position.x, cam.position.z);
     this.hud.indicacion(this.aBordo
       ? (this.transporte.puedeSaltar ? "Pulsa <b>Espacio</b> para saltar del dirigible" : "Preparando el salto…")
-      : j.aire === "caida" ? "Pulsa <b>Espacio</b> para abrir el paracaídas · mira hacia abajo y avanza para caer en picado" : "");
+      : j.aire === "caida" ? "Pulsa <b>Espacio</b> para abrir el paracaídas · mira hacia abajo y avanza para caer en picado" : aviso);
     e.finFrame();
   }
 }

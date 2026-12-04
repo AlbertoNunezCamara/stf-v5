@@ -64,6 +64,8 @@ const VESTIBLES: Record<number, string> = { [MURO.lleno]: "Straight", [MURO.vent
 /** Alto de las piezas de muro del kit. */
 const ALTO_KIT = 3.12;
 
+let contadorGrupos = 0;
+
 /** Acumulador de piezas con utilidades de la rejilla. */
 export class Obra {
   readonly piezas: Pieza[] = [];
@@ -86,6 +88,14 @@ export class Obra {
    * Muro de rejilla. eje "x": de (x, z) a (x+5, z) · eje "z": de (x, z) a (x, z+5). y = base.
    */
   muro(x: number, z: number, eje: "x" | "z", y: number, estilo: Estilo, o: OpcionesMuro = {}) {
+    const inicio = this.piezas.length;
+    this.muroPiezas(x, z, eje, y, estilo, o);
+    // todas las piezas del muro (tramos, cristales y fachada vestida) se rompen juntas
+    const g = ++contadorGrupos;
+    for (let k = inicio; k < this.piezas.length; k++) this.piezas[k].grupo = g;
+  }
+
+  private muroPiezas(x: number, z: number, eje: "x" | "z", y: number, estilo: Estilo, o: OpcionesMuro) {
     let mascara = o.mascara ?? MURO.lleno;
     const alto = o.alto ?? PISO;
     const h = alto / 3, w = TILE / 3;

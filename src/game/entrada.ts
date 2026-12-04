@@ -3,7 +3,9 @@
 
 export type Accion =
   | "adelante" | "atras" | "izquierda" | "derecha" | "saltar" | "agachar" | "sprint"
-  | "camaraLibre" | "subir" | "bajar" | "teletransporte" | "depuracion" | "reiniciar";
+  | "camaraLibre" | "subir" | "bajar" | "teletransporte" | "depuracion" | "reiniciar"
+  | "disparar" | "recargar" | "interactuar" | "pico" | "casilla1" | "casilla2" | "casilla3" | "casilla4" | "casilla5"
+  | "siguiente" | "anterior" | "inventario";
 
 /** Códigos: los de KeyboardEvent.code, "Raton0".."Raton4" y "RuedaArriba" / "RuedaAbajo". */
 export const CONTROLES_POR_DEFECTO: Record<Accion, string[]> = {
@@ -19,13 +21,24 @@ export const CONTROLES_POR_DEFECTO: Record<Accion, string[]> = {
   bajar: ["ControlLeft"],
   teletransporte: ["KeyT"],
   depuracion: ["F3"],
-  reiniciar: ["KeyR"],
+  reiniciar: ["KeyP"],
+  disparar: ["Raton0"],
+  recargar: ["KeyR"],
+  interactuar: ["KeyE"],
+  pico: ["KeyF"],
+  casilla1: ["Digit1"], casilla2: ["Digit2"], casilla3: ["Digit3"], casilla4: ["Digit4"], casilla5: ["Digit5"],
+  siguiente: ["RuedaAbajo"],
+  anterior: ["RuedaArriba"],
+  inventario: ["Tab", "KeyI"],
 };
 
 export const NOMBRE_ACCION: Record<Accion, string> = {
   adelante: "Adelante", atras: "Atrás", izquierda: "Izquierda", derecha: "Derecha", saltar: "Saltar", agachar: "Agacharse",
   sprint: "Sprint", camaraLibre: "Cámara libre", subir: "Subir (cámara libre)", bajar: "Bajar (cámara libre)",
   teletransporte: "Ir al siguiente spot (pruebas)", depuracion: "Datos de depuración", reiniciar: "Reiniciar partida (pruebas)",
+  disparar: "Disparar / golpear", recargar: "Recargar", interactuar: "Recoger / abrir cofre", pico: "Pico",
+  casilla1: "Casilla 1", casilla2: "Casilla 2", casilla3: "Casilla 3", casilla4: "Casilla 4", casilla5: "Casilla 5",
+  siguiente: "Casilla siguiente", anterior: "Casilla anterior", inventario: "Inventario",
 };
 
 const CLAVE_GUARDADO = "stf5_controles";
@@ -39,7 +52,7 @@ export class Entrada {
   private dy = 0;
   bloqueado = false;
 
-  constructor(lienzo: HTMLElement) {
+  constructor(private lienzo: HTMLElement) {
     this.controles = { ...CONTROLES_POR_DEFECTO };
     try {
       const g = localStorage.getItem(CLAVE_GUARDADO);
@@ -48,7 +61,7 @@ export class Entrada {
 
     const pulsar = (c: string) => { if (!this.abajo.has(c)) this.pulsadasFrame.add(c); this.abajo.add(c); };
     window.addEventListener("keydown", (e) => {
-      if (this.bloqueado && ["Space", "Tab", "F3", "ControlLeft"].includes(e.code)) e.preventDefault();
+      if (["Space", "Tab", "F3", "ControlLeft"].includes(e.code)) e.preventDefault();
       if (e.code === "F3") e.preventDefault();
       pulsar(e.code);
     });
@@ -93,6 +106,12 @@ export class Entrada {
     const r: [number, number] = [this.dx * this.sensibilidad, this.dy * this.sensibilidad];
     this.dx = this.dy = 0;
     return r;
+  }
+
+  /** Captura el ratón (tras cerrar el inventario) o lo suelta. */
+  capturar(si: boolean) {
+    if (si) void this.lienzo.requestPointerLock();
+    else if (document.pointerLockElement) document.exitPointerLock();
   }
 
   /** Llamar al final de cada frame. */

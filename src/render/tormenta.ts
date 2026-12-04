@@ -58,7 +58,7 @@ export class MuroTormenta {
 
 /**
  * Circunferencia blanca pegada al suelo con el borde de la próxima zona segura.
- * Es una cinta de 0,4 m de ancho que sigue el relieve (y el agua), con el centro hacia arriba para que se vea.
+ * Es una cinta de 0,24 m de ancho que sigue el relieve (y el agua), con el centro hacia arriba para que se vea.
  */
 export class AnilloZona {
   readonly malla: THREE.Mesh;
@@ -78,7 +78,7 @@ export class AnilloZona {
     const clave = `${c.x.toFixed(2)},${c.z.toFixed(2)},${c.r.toFixed(2)}`;
     if (clave === this.clave || !this.malla.visible) return;
     this.clave = clave;
-    const n = Math.max(48, Math.ceil(c.r * 2 * Math.PI / 1.5)), ancho = 0.2;
+    const n = Math.max(48, Math.ceil(c.r * 2 * Math.PI / 1.5)), ancho = 0.12;
     const pos = new Float32Array((n + 1) * 2 * 3), idx: number[] = [];
     for (let k = 0; k <= n; k++) {
       const a = (k / n) * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);

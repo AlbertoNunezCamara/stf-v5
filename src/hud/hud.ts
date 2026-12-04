@@ -45,9 +45,10 @@ export class Hud {
     [this.escudoTexto, this.vidaTexto] = [...this.barras.querySelectorAll<HTMLDivElement>(".num")];
     this.golpes = div("golpes");
     this.indic = div("indicacion");
-    this.muerte = div("muerte", "<b>Has sido eliminado</b><span>La tormenta te ha alcanzado · pulsa <b>R</b> para jugar otra vez</span>");
+    this.muerte = div("muerte", "<b>Has sido eliminado</b><span>Pulsa <b>P</b> para jugar otra vez</span>");
     this.ayuda = div("ayuda", "<b>WASD</b> moverse · <b>Shift</b> sprint · <b>Espacio</b> saltar · <b>Ctrl / C</b> agacharse<br>" +
-      "<b>V</b> cámara libre (Espacio/Ctrl sube/baja) · <b>T</b> ir al siguiente spot · <b>R</b> reiniciar · <b>F3</b> datos · <b>Esc</b> soltar ratón");
+      "<b>Clic</b> disparar / pico · <b>R</b> recargar · <b>E</b> recoger / abrir cofre · <b>F</b> pico · <b>1-5</b> o rueda casillas · <b>Tab</b> inventario<br>" +
+      "<b>V</b> cámara libre (Espacio/Ctrl sube/baja) · <b>T</b> ir al siguiente spot · <b>P</b> reiniciar · <b>F3</b> datos · <b>Esc</b> soltar ratón");
   }
 
   /** Mensaje de ayuda contextual en la parte baja de la pantalla ("" lo oculta). */

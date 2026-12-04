@@ -33,8 +33,10 @@ async function arrancar() {
   const agua = crearAgua(datos, esc.dirSol);
   esc.escena.add(agua.grupo);
   await paso("Construyendo edificios…", 70);
-  esc.escena.add(crearMallasPiezas(mundo.piezas).grupo);
-  esc.escena.add(await crearMallasModelos(mundo.piezas));
+  const mallasPiezas = crearMallasPiezas(mundo.piezas);
+  esc.escena.add(mallasPiezas.grupo);
+  const mallasModelos = await crearMallasModelos(mundo.piezas);
+  esc.escena.add(mallasModelos.grupo);
   await paso("Plantando árboles…", 85);
   esc.escena.add(crearVegetacion(datos));
   esc.escena.add(await cargarNaturaleza(datos));
@@ -43,7 +45,7 @@ async function arrancar() {
 
   const entrada = new Entrada(lienzo);
   const hud = new Hud(document.getElementById("hud")!);
-  const partida = new Partida(mundo, esc, agua, entrada, hud);
+  const partida = new Partida(mundo, esc, agua, entrada, hud, { piezas: mallasPiezas, modelos: mallasModelos });
   window.addEventListener("resize", () => esc.ajustarTamano());
   esc.renderer.compile(esc.escena, esc.camara);
   if (import.meta.env.DEV) (window as unknown as { __partida: unknown }).__partida = partida;

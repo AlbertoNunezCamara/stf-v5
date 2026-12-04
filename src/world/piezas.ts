@@ -33,6 +33,8 @@ export interface Pieza {
   material?: MaterialConstruccion;
   /** Solo forma "modelo": nombre del modelo glTF (public/modelos/pueblo/). sx/sy/sz son factores de escala y (x, y, z) su origen. Siempre decorado. */
   modelo?: string;
+  /** Piezas con el mismo grupo se rompen a la vez (un muro con sus tramos, cristales y fachada). */
+  grupo?: number;
 }
 
 /** Material que suelta cada estilo al romperse. */
