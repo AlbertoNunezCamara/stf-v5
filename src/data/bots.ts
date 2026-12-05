@@ -76,6 +76,7 @@ export const PERCEPCION = {
   pasosSprint: 20,
   pasos: 10,
   cofre: 22,               // m: se oye un cofre que se abre
+  curar: 16,               // m: se oye a alguien curándose o recargando (es el momento de empujarle)
   girarse: 25,             // m: a un ruido de alguien a menos de esto se gira a mirar (pasos, pico, cofre, obra)
 };
 

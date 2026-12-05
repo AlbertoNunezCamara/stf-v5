@@ -101,7 +101,7 @@ const rindeDe = (vida: number) => (vida / PICO.dano) * (PICO.materiales[0] + PIC
 /** Zona del mapa (para marcar las partes del spot que ya ha mirado). */
 const celdaExplorar = (x: number, z: number) => Math.floor(x / LOOTEO.explorar) * 4096 + Math.floor(z / LOOTEO.explorar);
 
-interface Recuerdo { x: number; y: number; z: number; t: number; visto: boolean; }
+interface Recuerdo { x: number; y: number; z: number; t: number; visto: boolean; /** Cómo se movía cuando se le vio. */ vx?: number; vz?: number; }
 
 /** Dirección "hacia delante" del convenio del juego (yaw 0 mira a −z). */
 export const yawHacia = (dx: number, dz: number) => Math.atan2(-dx, -dz);
@@ -282,6 +282,17 @@ export class CerebroBot {
   private cambioCaida = false;
   /** Se aparta sin hacer ruido (no construye ni corre). */
   private sigilo = false;
+  /** Rivales que ha visto u oído hace poco (hasta 30 s): para saber si hay terceros cerca antes y después de pelear. */
+  private amenazas = new Map<Competidor, { x: number; z: number; t: number }>();
+  /** Cuándo oyó a cada rival curándose o recargando (es el momento de empujarle). */
+  private ocupadoOido = new Map<Competidor, number>();
+  private ahora = 0;
+  /** Subiendo con rampas para tomar altura (s que le quedan) y si tira la pieza que sostiene al rival. */
+  private tSubida = 0;
+  private tDecideRampa = 0;
+  private tirarRampa = false;
+  /** Cuándo acabó su última pelea (después: caja y curarse, que los disparos atraen a otros). */
+  private tFinPelea = -99;
   /** Camino que sigue (puntos por recorrer), adónde lleva y cuándo se calculó; sinCamino: no lo hay (va recto). */
   private ruta: Punto[] | null = null;
   private rutaMeta: Punto | null = null;
@@ -368,6 +379,7 @@ export class CerebroBot {
     const a: AccionBot = { mando: mandoVacio(), disparar: false, recargar: false, apuntar: false, casilla: null, abrir: null, recoger: null, soltar: null, construir: null, yawObra: null,
       pitchObra: 0, hueco: null, editar: null, usarVan: false, saltarBus: false };
     const p = this.c.p;
+    this.ahora = ctx.tiempo;
     if (this.c.aBordo) { this.enDirigible(ctx, a); return a; }
     if (p.aire !== "no") { this.enAire(ctx, a, dt); return a; }
     if (!this.aterrizado) { this.aterrizado = true; this.entrarEnSpot(ctx, this.spotEn(ctx, p.pos.x, p.pos.z) ?? this.spot); }
@@ -558,7 +570,7 @@ export class CerebroBot {
         }
       }
       if (ve) {
-        this.mem.set(otro, { x: q.x, y: q.y, z: q.z, t: ctx.tiempo, visto: true });
+        this.mem.set(otro, { x: q.x, y: q.y, z: q.z, t: ctx.tiempo, visto: true, vx: otro.p.vel.x, vz: otro.p.vel.z });
         if (!this.vistos.has(otro)) this.vistos.set(otro, ctx.tiempo);
       } else this.vistos.delete(otro);
     }
@@ -567,6 +579,7 @@ export class CerebroBot {
       if (r.t <= this.tRuido || r.autor.aliado(yo) || !r.autor.enJuego) continue;
       const d = Math.hypot(r.x - o.x, r.z - o.z);
       if (d > r.radio) continue;
+      if (r.tipo) this.ocupadoOido.set(r.autor, r.t);
       if (!this.oido || r.t > this.oido.t + 0.5 || (r.radio >= PER.disparo && !this.oido.disparo))
         this.oido = { x: r.x, y: r.y, z: r.z, t: r.t, disparo: r.radio >= PER.disparo };
       if (this.vistos.has(r.autor)) continue;
@@ -584,6 +597,9 @@ export class CerebroBot {
     if (at && at.enJuego && yo.tDano > ctx.tiempo - 0.4 && !this.vistos.has(at))
       this.mem.set(at, { x: at.p.pos.x + this.az.rango(-2, 2), y: at.p.pos.y, z: at.p.pos.z + this.az.rango(-2, 2), t: ctx.tiempo, visto: false });
     for (const [k, m] of this.mem) if (!k.enJuego || ctx.tiempo - m.t > PER.memoria) this.mem.delete(k);
+    // quién anda cerca (dura más que el recuerdo para pelear: sirve para saber si hay terceros)
+    for (const [k, m] of this.mem) if (m.t === ctx.tiempo) this.amenazas.set(k, { x: m.x, z: m.z, t: m.t });
+    for (const [k, m] of this.amenazas) if (!k.enJuego || ctx.tiempo - m.t > 30) this.amenazas.delete(k);
   }
 
   // ------------------------------------------------------------------ decisiones
@@ -705,9 +721,12 @@ export class CerebroBot {
     this.objetivo = null;
     yo.objetivoActual = null;
     this.cerrarPeek();
+    if (this.modo === "pelear") this.tFinPelea = ctx.tiempo;
     const ultimoPeligro = Math.max(yo.tDano, ...[...this.mem.values()].map((m) => m.t), -99);
     const resguardado = this.encajado(ctx) && ctx.tiempo - yo.tDano > 1.2;
-    if (this.curaUtil() >= 0 && (ctx.tiempo - ultimoPeligro > 2.5 || resguardado) && !ctx.tormenta.fuera(p.pos.x, p.pos.z)) {
+    // tras una pelea (o con gente cerca) no se espera: caja y a curarse (los disparos atraen a otros)
+    const cubrirse = s.build >= 35 && yo.materiales >= 5 * COSTE && ctx.tiempo - yo.tDano > 0.8 && !visible;
+    if (this.curaUtil() >= 0 && (ctx.tiempo - ultimoPeligro > 2.5 || resguardado || cubrirse) && !ctx.tormenta.fuera(p.pos.x, p.pos.z)) {
       this.modo = "curar"; this.estado = "curándose"; return;
     }
     if (this.modo === "curar") { this.c.inv.curando = 0; this.cubiertoCura = false; }
@@ -731,13 +750,16 @@ export class CerebroBot {
       // la vida del rival solo se sabe viéndole (y al dispararle)
       if (this.vistos.has(o)) x += this.debil(o) * 1.6 - 0.25;
       if (o.inv.recargando > 0 || o.inv.curando > 0) x += 0.5;
-      if (o.p.pos.y - p.pos.y > 3) x -= 0.4;
+      if (o.p.pos.y - p.pos.y > 3) x -= 0.5;
+      else if (p.pos.y - o.p.pos.y > 3) x += 0.5;
       const comp = yo.companero;
       if (comp?.enJuego && Math.hypot(comp.p.pos.x - p.pos.x, comp.p.pos.z - p.pos.z) < 40) x += 0.5;
       const suyo = o.companero;
       if (suyo?.enJuego && Math.hypot(suyo.p.pos.x - o.p.pos.x, suyo.p.pos.z - o.p.pos.z) < 40) x -= 0.5;
     }
     if (ocupado) x += 0.8;
+    // terceros cerca: aunque gane, puede caer después (los que mejor deciden lo tienen más en cuenta)
+    x -= Math.min(3, this.terceros(ctx, o)) * 0.4 * (0.5 + this.s.decisiones / 200);
     const pGanar = logistica(x);
     // si sobrevive: puesto esperado según su nivel frente al lobby (promedio de un rango de puestos)
     const fuerza = logistica((yoN - ctx.nivelMedio) / RIESGO.escalaNivel);
@@ -776,7 +798,40 @@ export class CerebroBot {
 
   /** El rival está recargando, curándose o peleando con otro: buen momento para empujarle. */
   private ocupado(o: Competidor): boolean {
-    return o.inv.recargando > 0 || o.inv.curando > 0 || (!!o.objetivoActual && o.objetivoActual !== this.c);
+    const visto = this.vistos.has(o);
+    return (visto && (o.inv.recargando > 0 || o.inv.curando > 0)) || this.ahora - (this.ocupadoOido.get(o) ?? -99) < 0.9
+      || (visto && !!o.objetivoActual && o.objetivoActual !== this.c);
+  }
+
+  /** Rivales (que no son o ni su compañero) que andan cerca: una pelea aquí puede acabar con un tercero encima. */
+  private terceros(ctx: ContextoBot, o: Competidor | null): number {
+    const p = this.c.p.pos;
+    let n = 0;
+    for (const [k, m] of this.amenazas)
+      if (k !== o && k !== o?.companero && k.enJuego && !k.aliado(this.c) && ctx.tiempo - m.t < 20 && Math.hypot(m.x - p.x, m.z - p.z) < 55) n++;
+    return o ? n : Math.max(0, n - 1);
+  }
+
+  /** El rival está metido en una caja (tres muros alrededor). */
+  private encajadoOtro(ctx: ContextoBot, o: Competidor): boolean {
+    const q = o.p.pos;
+    let n = 0;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (ctx.obra.ocupado(muroHacia(q.x, q.y, q.z, dx, dz))) n++;
+    return n >= 3;
+  }
+
+  /** La construcción de otro sobre la que está el rival (rampa, suelo): centro y colisionador, si se le puede disparar. */
+  private piezaBajo(ctx: ContextoBot, o: Competidor, ojo: { x: number; y: number; z: number }): { x: number; y: number; z: number } | null {
+    const q = o.p.pos;
+    const r = ctx.col.rayo(q.x, q.y + 0.3, q.z, 0, -1, 0, 1.2);
+    if (r.col < 0) return null;
+    const id = Construccion.idDeColisionador(ctx.col.cols[r.col].pieza);
+    const pz = id >= 0 ? ctx.obra.piezas.get(id) : undefined;
+    if (!pz || this.nuestra(ctx, pz)) return null;
+    const c = cajaHueco(pz.hueco), x = (c[0] + c[3]) / 2, y = (c[1] + c[4]) / 2, z = (c[2] + c[5]) / 2;
+    const dx = x - ojo.x, dy = y - ojo.y, dz = z - ojo.z, l = Math.hypot(dx, dy, dz);
+    const v = ctx.col.rayo(ojo.x, ojo.y, ojo.z, dx / l, dy / l, dz / l, l);
+    return v.col === r.col || v.t >= l - 0.3 ? { x, y, z } : null;
   }
 
   /** Si la zona ya no espera (está fuera o no le da tiempo a llegar con un margen), el punto al que tiene que ir. */
@@ -1352,6 +1407,9 @@ export class CerebroBot {
   private moverTarea(ctx: ContextoBot, a: AccionBot, dt: number) {
     const t = this.tarea, p = this.c.p;
     // ha oído a alguien cerca que no ve: se para y se gira a mirar con el arma en la mano
+    // recargar lo gastado mientras va a lo suyo (sin rivales a la vista)
+    const ar = this.c.inv.actual;
+    if (ar?.tipo === "arma" && ar.balas < ARMAS[ar.arma].cargador[ar.rareza] * 0.6 && this.vistos.size === 0 && this.c.inv.municion[ARMAS[ar.arma].municion] > 0) a.recargar = true;
     const mr = this.mirar;
     if (mr && ctx.tiempo >= mr.desde && ctx.tiempo < mr.hasta) {
       this.girarHacia(yawHacia(mr.x - p.pos.x, mr.z - p.pos.z), 0, 10, dt);
@@ -1564,7 +1622,8 @@ export class CerebroBot {
     if (i < 0) { this.modo = "mover"; this.tPensar = 0; this.cubiertoCura = false; return; }
     // antes de curarse con rivales cerca, una caja (si sabe construir y tiene materiales)
     const p = this.c.p;
-    const amenaza = [...this.mem.values()].find((m) => ctx.tiempo - m.t < 8 && Math.hypot(m.x - p.pos.x, m.z - p.pos.z) < 70);
+    const amenaza = [...this.amenazas.values()].filter((m) => ctx.tiempo - m.t < 20 && Math.hypot(m.x - p.pos.x, m.z - p.pos.z) < 80)
+      .sort((a, b) => b.t - a.t)[0] ?? (ctx.tiempo - this.tFinPelea < 8 ? { x: p.pos.x + 1, z: p.pos.z, t: 0 } : undefined);
     if (amenaza && !this.cubiertoCura && this.s.build >= 30 && this.c.materiales >= 5 * COSTE && !this.encajado(ctx)) {
       this.cola = caja(p.pos.x, p.pos.y, p.pos.z, amenaza.x - p.pos.x, amenaza.z - p.pos.z);
       this.cubiertoCura = true;
@@ -1585,14 +1644,20 @@ export class CerebroBot {
     const rec = this.mem.get(o);
     if (!o.enJuego || !rec) { this.objetivo = null; this.modo = "mover"; this.tPensar = 0; return; }
     const visible = this.vistos.has(o);
-    const tx = visible ? o.p.pos.x : rec.x, ty = visible ? o.p.pos.y : rec.y, tz = visible ? o.p.pos.z : rec.z;
+    // sin verle: dónde estará ahora (con lo que se movía cuando se le vio; los que mejor deciden lo calculan mejor)
+    const perdidoT = ctx.tiempo - rec.t;
+    const pred = !visible && rec.visto && rec.vx !== undefined ? Math.min(perdidoT, 1.2) * (0.3 + s.decisiones / 140) : 0;
+    const tx = visible ? o.p.pos.x : rec.x + (rec.vx ?? 0) * pred, ty = visible ? o.p.pos.y : rec.y, tz = visible ? o.p.pos.z : rec.z + (rec.vz ?? 0) * pred;
     const ojo = this.ojo();
     const d = Math.hypot(tx - ojo.x, ty + 1.2 - ojo.y, tz - ojo.z);
     // arma según la distancia: escopeta cerca y fusil lejos; con la escopeta vacía (o recién disparada, si es bueno)
     // se saca el fusil en vez de esperar; con el fusil vacío y el rival cerca, la escopeta
     const esc = yo.armaUsable("escopeta"), fus = yo.armaUsable("fusil");
     const balas = (i: number) => { const x = i >= 0 ? yo.inv.casillas[i] : null; return x?.tipo === "arma" ? x.balas : 0; };
-    let casilla = d < COMBATE.distEscopeta && esc >= 0 ? esc : fus >= 0 ? fus : esc;
+    // rival más alto sobre una construcción suya: los que saben le tiran la pieza de debajo con el fusil (pierde la altura)
+    if (ctx.tiempo >= this.tDecideRampa) { this.tDecideRampa = ctx.tiempo + 2; this.tirarRampa = this.az.prob(0.2 + s.build / 160 + s.decisiones / 300); }
+    const bajo = this.tirarRampa && fus >= 0 && s.build >= 40 && ty - p.pos.y > 1.8 && d < 45 ? this.piezaBajo(ctx, o, ojo) : null;
+    let casilla = bajo ? fus : d < COMBATE.distEscopeta && esc >= 0 ? esc : fus >= 0 ? fus : esc;
     if (casilla === esc && fus >= 0 && (balas(esc) === 0 || ctx.tiempo < this.tCambioFusil)) casilla = fus;
     else if (casilla === fus && esc >= 0 && balas(fus) === 0 && balas(esc) > 0 && d < 25) casilla = esc;
     a.casilla = casilla;
@@ -1612,15 +1677,16 @@ export class CerebroBot {
     }
     const vuelo = datos ? d / datos.velocidad : 0;
     // adelanta el movimiento (los buenos lo calculan mejor)
-    const lead = visible ? 0.6 + s.aim / 250 : 0;
-    const ax = tx + o.p.vel.x * vuelo * lead, az = tz + o.p.vel.z * vuelo * lead;
-    const ay = ty + (o.p.agachado ? 0.8 : this.cabeza ? 1.62 : 1.2) + (visible && !o.p.enSuelo ? o.p.vel.y * vuelo * lead : 0);
+    const lead = visible && !bajo ? 0.6 + s.aim / 250 : 0;
+    const ax = bajo ? bajo.x : tx + o.p.vel.x * vuelo * lead, az = bajo ? bajo.z : tz + o.p.vel.z * vuelo * lead;
+    const ay = bajo ? bajo.y : ty + (o.p.agachado ? 0.8 : this.cabeza ? 1.62 : 1.2) + (visible && !o.p.enSuelo ? o.p.vel.y * vuelo * lead : 0);
     const dxa = ax - ojo.x, dza = az - ojo.z, dya = ay - ojo.y;
     const yawObj = yawHacia(dxa, dza), pitchObj = Math.atan2(dya, Math.hypot(dxa, dza));
     this.girarHacia(yawObj + this.errYaw, pitchObj + this.errPitch, lerpStat(COMBATE.giro, s.aim), dt);
 
     // piece control: ¿hay una pieza del rival entre los dos? se dispara a ella y, cuando cae, se ocupa el hueco
-    const romper = this.controlPiezas(ctx, a, ojo, tx, ty, tz, d, visible);
+    const romper = this.controlPiezas(ctx, a, ojo, tx, ty, tz, d, visible) || !!bajo;
+    if (bajo) this.estado = "tirando la rampa de " + o.nombre;
     // disparar: viéndole, tras el tiempo de reacción y con la mira encima (tolerancia: lo que ocupa el cuerpo a esa distancia)
     const reaccion = lerpStat(COMBATE.reaccion, s.decisiones);
     const desde = this.vistos.get(o) ?? Infinity;
@@ -1666,11 +1732,14 @@ export class CerebroBot {
 
     // ediciones para disparar: con la caja hecha y el rival al otro lado, abrir una puerta en el muro, disparar y cerrarla
     this.asomarse(ctx, a, dt, tx, tz, d, visible, rec.t);
-    const quieto = this.peek !== null || (!visible && this.encajado(ctx));
+    const enc = this.encajado(ctx);
+    const quieto = this.peek !== null || (!visible && enc);
+    const m = a.mando;
+    // un respiro (no le ve desde hace un momento y no es el momento de empujarle): se cura si le da tiempo
+    if (!visible && !romper && !this.peek && !this.urgente && this.curaEnPausa(ctx, a, rec, enc)) return;
 
     // moverse: si la zona aprieta, hacia ella (disparando por el camino); si no, a la distancia de su arma,
     // de lado y saltando algo; a tiros sueltos, agachado
-    const m = a.mando;
     if (this.urgente && !quieto) {
       this.moverMirando(ctx, a, dt, this.urgente.x, this.urgente.y, this.urgente.z, !a.disparar);
       if (a.casilla === -1 && casilla >= 0 && !a.disparar) a.casilla = casilla;
@@ -1688,6 +1757,8 @@ export class CerebroBot {
       m.saltar = d < 12 && this.az.prob(0.01 + s.build / 8000);
       m.sprint = (!datos && d > 4) || (empuja && d > pref + 15);
       if (esFusil && d > COMBATE.tiroSuelto && !m.sprint) { m.agachar = true; m.adelante = 0; }
+      // con la altura ganada, no se baja: dispara desde arriba
+      if (p.pos.y - ty > 2.5 && d < 30) { m.adelante = 0; m.derecha = 0; m.saltar = false; }
     } else if (!romper) {
       // perdido de vista: si le conviene empujar (rival tocado u ocupado, es agresivo, va por debajo en el surge o se
       // sobreextiende), va a por él apuntando a donde estaba; si no, aguanta el ángulo (agachado, apuntando a donde
@@ -1707,11 +1778,26 @@ export class CerebroBot {
       }
     }
 
+    // tomando altura: rampas hacia él (y un muro delante de cada pocas para cubrirse al subir) hasta quedar por encima
+    if (this.tSubida > 0) {
+      this.tSubida -= dt;
+      if (p.pos.y - ty > 3.2 || yo.materiales < 2 * COSTE || this.urgente) this.tSubida = 0;
+      else {
+        m.adelante = 1; m.derecha = 0; m.sprint = false; m.agachar = false;
+        if (this.tConstruir <= 0 && !this.cola.length && !a.hueco) {
+          const muro = s.build >= 60 && this.piezaDefensa++ % 3 === 2;
+          a.construir = muro ? "muro" : "rampa"; a.yawObra = yawHacia(tx - p.pos.x, tz - p.pos.z); a.pitchObra = muro ? 0.8 : 0;
+          a.disparar = false;
+          this.tConstruir = lerpStat(OBRA_BOT.intervalo, s.build) * 1.6;
+        }
+        this.estado = "tomando altura contra " + o.nombre;
+        return;
+      }
+    }
     // construir: caja si le dan (los buenos), muro o rampa si no; rampas con muro delante si el rival está más alto;
     // en campo abierto contra un fusil, un muro para cubrirse mientras se pica
     if (this.tConstruir <= 0 && !this.cola.length && !this.peek && yo.materiales >= COSTE && !a.hueco) {
       const dano = yo.tDano > ctx.tiempo - 0.5 && yo.atacante;
-      const enc = this.encajado(ctx);
       const reaccion = this.az.prob(dt * (2 + s.build / 12));   // tarda en reaccionar según la stat
       if (dano && s.build >= 55 && !enc && yo.materiales >= 5 * COSTE && reaccion && this.az.prob(0.35 + s.build / 220) && !this.urgente) {
         const at = yo.atacante!;
@@ -1731,8 +1817,35 @@ export class CerebroBot {
         a.pitchObra = muro ? 0.8 : 0;
         m.adelante = 1;
         this.tConstruir = lerpStat(OBRA_BOT.intervalo, s.build) * 2;
+      } else if (s.build >= 50 && !enc && !this.urgente && Math.abs(ty - p.pos.y) < 2.6 && d > 4 && d < 30 && yo.materiales >= 6 * COSTE
+        && (this.encajadoOtro(ctx, o) || (!visible && ctx.tiempo - rec.t > 0.8)) && this.az.prob(dt * (0.15 + s.build / 150))) {
+        // el rival se ha encajado o escondido cerca: los que construyen bien toman altura para dispararle desde arriba
+        this.tSubida = this.az.rango(1.6, 2.8);
       }
     }
+  }
+
+  /**
+   * Un respiro en la pelea (no le ve desde hace un momento, el rival no está tocado ni curándose, y no le tiene encima):
+   * se cura si le da tiempo (lo rápido siempre; lo largo, solo metido en su caja).
+   */
+  private curaEnPausa(ctx: ContextoBot, a: AccionBot, rec: Recuerdo, enc: boolean): boolean {
+    const yo = this.c, p = yo.p, o = this.objetivo!;
+    const perdido = ctx.tiempo - rec.t;
+    if (perdido < 0.6 || (Math.hypot(rec.x - p.pos.x, rec.z - p.pos.z) < 7 && !enc)) return false;
+    // es el momento de ir a por él (o el bot es de los que empujan y va entero)
+    if (this.debil(o) > 0.45 || this.ocupado(o) || this.margen < 0 || (this.per.riesgo > 0.7 && p.vida + p.escudo > 120)) return false;
+    const ci = this.curaUtil();
+    if (ci < 0) return false;
+    const cu = yo.inv.casillas[ci], tc = cu?.tipo === "cura" ? CURAS[cu.cura].tiempo : 99;
+    if (!(tc <= 2.2 || (enc && tc <= 5.5) || (enc && perdido > 3))) return false;
+    a.casilla = ci;
+    a.disparar = yo.inv.curando > 0 ? true : !this.pulsoPrevio;
+    this.pulsoPrevio = a.disparar;
+    a.recargar = false;
+    a.mando.adelante = 0; a.mando.derecha = 0; a.mando.agachar = true;
+    this.estado = "curándose en la pelea con " + o.nombre;
+    return true;
   }
 
   /** Andar hacia un punto (por el camino) sin dejar de apuntar a donde apunta ahora: el avance se reparte entre delante y el lado. */

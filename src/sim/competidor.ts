@@ -7,7 +7,7 @@ import { IdMaterial, Objeto, ARMAS } from "../data/objetos";
 import { Ordenes, ClaveOrden } from "./ordenes";
 
 /** Algo que se oye: disparos, construcciones, golpes de pico y pasos. */
-export interface Ruido { x: number; y: number; z: number; radio: number; autor: Competidor; t: number; }
+export interface Ruido { x: number; y: number; z: number; radio: number; autor: Competidor; t: number; /** Qué se oye, si importa (curarse, recargar). */ tipo?: "curar" | "recargar"; }
 
 export class Competidor {
   inv = new Inventario();

@@ -258,8 +258,13 @@ export class Simulacion {
     // pasos (los oyen los bots cercanos) y ruidos viejos fuera
     if ((this.tPasos -= DT) <= 0) {
       this.tPasos = 0.5;
-      for (const c of this.competidores) if (c.enJuego && c.p.enSuelo && c.p.velocidadHorizontal > 1.5)
-        this.ruido(c, c.p.velocidadHorizontal > 6 ? PERCEPCION.pasosSprint : PERCEPCION.pasos);
+      for (const c of this.competidores) {
+        if (c.enJuego && c.p.enSuelo && c.p.velocidadHorizontal > 1.5)
+          this.ruido(c, c.p.velocidadHorizontal > 6 ? PERCEPCION.pasosSprint : PERCEPCION.pasos);
+        // curarse y recargar se oyen de cerca
+        if (c.enJuego && c.inv.curando > 0) this.ruido(c, PERCEPCION.curar, "curar");
+        else if (c.enJuego && c.inv.recargando > 0) this.ruido(c, PERCEPCION.curar * 0.75, "recargar");
+      }
     }
     while (this.ruidos.length && this.ruidos[0].t < this.tiempo - 1) this.ruidos.shift();
     // obediencia: cada cierto tiempo lo vuelven a pensar
@@ -339,8 +344,8 @@ export class Simulacion {
   }
 
   /** Apunta un ruido que pueden oír los bots. */
-  ruido(c: Competidor, radio: number) {
-    this.ruidos.push({ x: c.p.pos.x, y: c.p.pos.y, z: c.p.pos.z, radio, autor: c, t: this.tiempo });
+  ruido(c: Competidor, radio: number, tipo?: "curar" | "recargar") {
+    this.ruidos.push({ x: c.p.pos.x, y: c.p.pos.y, z: c.p.pos.z, radio, autor: c, t: this.tiempo, tipo });
   }
 
   /** Equipos con alguien vivo. */
