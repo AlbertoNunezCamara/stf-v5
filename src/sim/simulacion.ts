@@ -17,7 +17,7 @@ import { TipoPieza, COSTE } from "../data/construccion";
 import { Azar } from "../core/mates";
 import { PICO, IdMaterial, ARMAS } from "../data/objetos";
 import { Competidor, Ruido } from "./competidor";
-import { CerebroBot, ContextoBot, utilParaBot, nivelDe } from "../ai/bot";
+import { CerebroBot, ContextoBot, utilParaBot, cambioInventario, nivelDe } from "../ai/bot";
 import { TORNEOS, IdTorneo, puntosPuesto, PUNTOS } from "../data/torneo";
 import { PERCEPCION, REBOOT, DatosBot } from "../data/bots";
 import { Surge, SURGE_DANO } from "./surge";
@@ -296,9 +296,10 @@ export class Simulacion {
 
   private recogerBot(c: Competidor, o: ObjetoSuelo) {
     if (!utilParaBot(c, o.obj)) return;
-    if (o.obj.tipo === "arma") {
-      const i = c.casillaArma(o.obj.arma);
-      if (i >= 0) this.botin.soltar(c.inv.sacar(i)!, o.x + 0.5, o.y, o.z + 0.3);
+    // arma o curación: suelta lo que cambia por ella (el arma peor del mismo tipo o la curación que menos vale)
+    if (o.obj.tipo === "arma" || o.obj.tipo === "cura") {
+      const cambio = cambioInventario(c, o.obj);
+      if (cambio && cambio.suelta >= 0) this.botin.soltar(c.inv.sacar(cambio.suelta)!, o.x + 0.5, o.y, o.z + 0.3);
     }
     const resto = c.inv.recoger(o.obj);
     this.botin.quitar(o);

@@ -119,34 +119,85 @@ function gauss(az: Azar): number {
   return Math.sqrt(-2 * Math.log(Math.max(1e-9, az.sig()))) * Math.cos(2 * Math.PI * az.sig());
 }
 
-/** ¿Le sirve este objeto? (arma de un tipo que no tiene o mejor, curas que caben, munición y materiales que faltan). */
-export function utilParaBot(c: Competidor, o: Objeto): boolean {
-  const inv = c.inv;
+/**
+ * Lo que vale cada curación en el inventario: por unidad y cuántas unidades sirven de verdad (más ya casi no cuentan).
+ * Igual para todos los jugadores: todos saben qué es mejor llevar.
+ */
+const CURA_VALOR: Record<IdCura, [number, number]> = {
+  escudoGrande: [5.5, 2], botiquin: [5, 2], salpicon: [3, 4], miniEscudo: [2.5, 4], vendaje: [1, 5],
+};
+
+/** Lo que vale lo que hay en una casilla (las armas siempre por encima de cualquier curación). */
+function valorCasilla(o: Objeto | null): number {
+  if (!o) return 0;
+  if (o.tipo === "arma") return 50 + o.rareza;
+  if (o.tipo === "cura") {
+    const [u, m] = CURA_VALOR[o.cura];
+    return u * Math.min(o.cantidad, m) + u * 0.15 * Math.max(0, o.cantidad - m);
+  }
+  return 0;
+}
+
+/**
+ * Qué haría para quedarse con este arma o curación: la casilla que soltaría (−1: cabe sin soltar nada) y lo que gana su
+ * inventario. null si no le mejora. Armas: una de cada tipo y la de más rareza; curaciones: se juntan en su pila y, con
+ * el inventario lleno, cambia la curación que menos vale por una que valga claramente más.
+ */
+export function cambioInventario(c: Competidor, o: Objeto): { suelta: number; gana: number } | null {
+  const inv = c.inv, cas = inv.casillas;
+  const peorCura = (salvo?: IdCura) => {
+    let k = -1, v = Infinity;
+    cas.forEach((t, i) => { if (t?.tipo === "cura" && t.cura !== salvo && valorCasilla(t) < v) { v = valorCasilla(t); k = i; } });
+    return k;
+  };
   if (o.tipo === "arma") {
     const i = c.casillaArma(o.arma);
-    if (i < 0) return inv.cabe(o);
-    const t = inv.casillas[i]!;
-    return t.tipo === "arma" && t.rareza < o.rareza;
+    if (i >= 0) { const t = cas[i]!; return t.tipo === "arma" && t.rareza < o.rareza ? { suelta: i, gana: o.rareza - t.rareza } : null; }
+    if (cas.includes(null)) return { suelta: -1, gana: valorCasilla(o) };
+    const k = peorCura();
+    return k >= 0 ? { suelta: k, gana: valorCasilla(o) - valorCasilla(cas[k]) } : null;
   }
-  if (o.tipo === "cura") return inv.cabe(o);
-  if (o.tipo === "municion") return inv.municion[o.municion] < 150;
-  return inv.materiales[o.material] < MATERIAL_MAX;
+  if (o.tipo !== "cura") return null;
+  const pila = CURAS[o.cura].pila;
+  let resto = o.cantidad, gana = 0;
+  for (const t of cas) if (t?.tipo === "cura" && t.cura === o.cura && t.cantidad < pila && resto > 0) {
+    const n = Math.min(resto, pila - t.cantidad);
+    gana += valorCasilla({ ...t, cantidad: t.cantidad + n }) - valorCasilla(t);
+    resto -= n;
+  }
+  if (resto > 0) {
+    const nuevo = valorCasilla({ ...o, cantidad: Math.min(resto, pila) });
+    if (cas.includes(null)) return { suelta: -1, gana: gana + nuevo };
+    const k = peorCura(o.cura);
+    if (k >= 0 && nuevo - valorCasilla(cas[k]) > 1) return { suelta: k, gana: gana + nuevo - valorCasilla(cas[k]) };
+  }
+  return gana > 0.05 ? { suelta: -1, gana } : null;
+}
+
+/** ¿Le sirve este objeto? (arma de un tipo que no tiene o mejor, curas que mejoran lo que lleva, munición y materiales que faltan). */
+export function utilParaBot(c: Competidor, o: Objeto): boolean {
+  if (o.tipo === "arma" || o.tipo === "cura") return cambioInventario(c, o) !== null;
+  if (o.tipo === "municion") return c.inv.municion[o.municion] < 150;
+  return c.inv.materiales[o.material] < MATERIAL_MAX;
 }
 
 /** Cuánto le sirve un objeto ahora (0 = nada): armas que faltan o mejores, escudos, curas, munición y materiales. */
 export function valorObjeto(c: Competidor, o: Objeto): number {
+  const cambio = o.tipo === "arma" || o.tipo === "cura" ? cambioInventario(c, o) : null;
   if (!utilParaBot(c, o)) return 0;
   const p = c.p, inv = c.inv;
   if (o.tipo === "arma") {
     const i = c.casillaArma(o.arma);
-    if (i < 0) return (c.armaUsable("fusil") < 0 && c.armaUsable("escopeta") < 0 ? 14 : 9) + o.rareza;
-    const t = inv.casillas[i]!;
-    return t.tipo === "arma" ? 2.5 + (o.rareza - t.rareza) * 1.8 : 0;
+    // un arma sin munición para ella vale menos (salvo que no tenga ninguna)
+    const sinBalas = o.balas <= 0 && inv.municion[ARMAS[o.arma].municion] <= 0 ? 0.6 : 1;
+    if (i < 0) return ((c.armaUsable("fusil") < 0 && c.armaUsable("escopeta") < 0 ? 14 : 9) + o.rareza) * sinBalas;
+    return 2.5 + cambio!.gana * 1.8;
   }
   if (o.tipo === "cura") {
     const d = CURAS[o.cura];
+    // lo que le cura ahora mismo y lo que mejora su inventario
     const falta = (d.escudo > 0 ? Math.max(0, d.escudoMax - p.escudo) : 0) + (d.vida > 0 ? Math.max(0, d.vidaMax - p.vida) : 0);
-    return 1.5 + Math.min(4, falta / 25) + (d.escudo > 0 ? 1 : 0);
+    return Math.min(6, 0.8 + cambio!.gana * 0.5) + Math.min(3, falta / 30);
   }
   if (o.tipo === "municion") {
     const usa = c.casillaArma(o.municion === "cartuchos" ? "escopeta" : "fusil") >= 0;
@@ -645,12 +696,17 @@ export class CerebroBot {
   private curaUtil(): number {
     const { inv, p } = this.c;
     const tiene = (id: IdCura) => inv.casillas.findIndex((o) => o?.tipo === "cura" && o.cura === id);
+    // lo que más aprovecha cada curación (sin desperdiciarla), igual para todos
     const orden: [IdCura, boolean][] = [
-      ["salpicon", p.vida < 90 || p.escudo < 80],
+      ["miniEscudo", p.escudo <= 25],
+      ["escudoGrande", p.escudo <= 50],
       ["miniEscudo", p.escudo < 50],
-      ["escudoGrande", p.escudo < 60],
-      ["botiquin", p.vida < 50],
-      ["vendaje", p.vida < 70],
+      ["salpicon", p.vida <= 80 || p.escudo <= 80],
+      ["botiquin", p.vida <= 40],
+      ["vendaje", p.vida <= 60],
+      ["escudoGrande", p.escudo < 75],
+      ["botiquin", p.vida < 60],
+      ["vendaje", p.vida < 75],
     ];
     for (const [id, vale] of orden) if (vale) { const i = tiene(id); if (i >= 0) return i; }
     return -1;
@@ -783,7 +839,7 @@ export class CerebroBot {
     // un paso ha dejado de valer: los buenos rehacen enseguida; los malos siguen con lo que les queda
     if (quitados && s.decisiones >= 45 && hace > 1) return "paso perdido";
     // algo que ve y le cambia la partida (un arma que le falta muy cerca): lo ve antes quien mejor decide
-    if (hace > 2.5 - s.decisiones / 60 && this.az.prob(0.15 + s.decisiones / 200)) {
+    if (hace > 1.5) {
       const p = this.c.p.pos, sinArma = this.c.armaUsable("fusil") < 0 && this.c.armaUsable("escopeta") < 0;
       for (const o of ctx.botin.suelo) {
         if (Math.abs(o.x - p.x) > 18 || Math.abs(o.z - p.z) > 18 || this.plan.some((q) => q.tipo === "objeto" && q.o === o)) continue;
@@ -808,7 +864,7 @@ export class CerebroBot {
    * planean más pasos; los peores se fijan en menos cosas.
    */
   private planificar(ctx: ContextoBot): Tarea[] {
-    const yo = this.c, p = yo.p.pos, t = ctx.tormenta, s = this.s;
+    const yo = this.c, p = yo.p.pos, t = ctx.tormenta;
     const zona = t.estado === "final" ? t.actual : t.siguiente;
     const plan: Tarea[] = [];
     const libre = this.tiempoLibre(ctx);
@@ -818,8 +874,8 @@ export class CerebroBot {
     let huecos = yo.inv.casillas.filter((o) => !o).length;
     let mats = yo.materiales;
     const usados = new Set<number>();
-    const ve = 0.45 + s.decisiones / 180;   // parte de las opciones que tiene en cuenta
-    const maxPasos = rotarYa ? 1 : 2 + Math.round(s.decisiones / 30);
+    // el botín lo eligen todos igual de bien (lo que cambia con el nivel es cómo reaccionan cuando algo se tuerce)
+    const maxPasos = rotarYa ? 1 : 5;
     const radio = (t.estado === "previa" || t.fase === 0 ? 70 : t.fase < 3 ? 50 : 28) + this.kSpot * 0.2;
     let q = { x: p.x, y: p.y, z: p.z }, reloj = 0;
     for (let k = 0; k < maxPasos; k++) {
@@ -828,8 +884,6 @@ export class CerebroBot {
       let mejor: Tarea | null = null, nMejor = 0, dMejor = 0, xm = 0, ym = 0, zm = 0;
       const valorar = (v: number, x: number, y: number, z: number, id: number) => {
         if (v <= 0.5 || usados.has(id)) return 0;
-        // las opciones que no ve (según lo bueno que sea) no cuentan; siempre igual para el mismo objeto en este plan
-        if (((id * 2654435761) >>> 0) / 4294967296 > ve + (this.c.id % 7) * 0.01 && Math.hypot(x - p.x, z - p.z) > 12) return 0;
         const d = Math.hypot(x - q.x, z - q.z) + Math.abs(y - q.y) * 3;
         if (d > radio * Math.min(1.6, 0.5 + v / 8)) return 0;
         // tiempo: llegar y volver hacia la zona no puede pasarse de lo que le queda
@@ -850,7 +904,9 @@ export class CerebroBot {
         // valor contando con lo que ya habrá cogido
         let v = valorObjeto(yo, o.obj);
         if (o.obj.tipo === "arma" && ((o.obj.arma === "fusil" && fusil && yo.armaUsable("fusil") < 0) || (o.obj.arma === "escopeta" && escopeta && yo.armaUsable("escopeta") < 0))) v = 0;
-        if (o.obj.tipo === "cura" && huecos <= 0 && !yo.inv.cabe(o.obj)) v = 0;
+        // con las casillas que ya habrá llenado, una curación solo si mejora lo que lleve (cambiando la peor)
+        const ob = o.obj;
+        if (ob.tipo === "cura" && huecos <= 0 && yo.inv.cabe(ob) && !yo.inv.casillas.some((t) => t?.tipo === "cura" && t.cura === ob.cura)) v *= 0.4;
         const n = valorar(v, o.x, o.y, o.z, o.id);
         if (n > nMejor) { nMejor = n; mejor = { tipo: "objeto", o, desde: ctx.tiempo }; xm = o.x; ym = o.y; zm = o.z; }
       }
