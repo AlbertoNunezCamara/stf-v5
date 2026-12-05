@@ -5,7 +5,7 @@ import { MundoColision } from "./colision";
 import { Spot } from "../world/datosMapa";
 import { Objeto, IdArma, IdCura, ARMAS, MUNICIONES, PROB_RAREZA_COFRE, PROB_RAREZA_SUELO, IdMaterial } from "../data/objetos";
 
-export interface ObjetoSuelo { id: number; x: number; y: number; z: number; obj: Objeto; }
+export interface ObjetoSuelo { id: number; x: number; y: number; z: number; obj: Objeto; /** Ya no está en el suelo (lo han cogido). */ quitado?: boolean; }
 export interface Cofre { id: number; x: number; y: number; z: number; yaw: number; abierto: boolean; }
 
 export const BOTIN = {
@@ -152,6 +152,7 @@ export class Botin {
 
   quitar(o: ObjetoSuelo) {
     const i = this.suelo.indexOf(o);
+    o.quitado = true;
     if (i >= 0) { this.suelo.splice(i, 1); this.version++; }
   }
 

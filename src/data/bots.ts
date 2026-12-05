@@ -66,7 +66,7 @@ export const JUGADOR_SIMULADO: DatosBot = { nombre: "Tú", stats: s(68, 68, 64, 
 export const PERCEPCION = {
   distanciaVista: 150,     // m
   campoVista: 2.6,         // rad (≈ 150°): fuera de ese cono no ven salvo muy cerca
-  cerca: 7,                // m: a esta distancia se nota a alguien aunque esté detrás
+  cerca: 1.5,              // m: solo se nota a alguien detrás si casi le toca (lo demás, por el oído)
   periodo: [0.3, 0.1] as [number, number], // s entre comprobaciones de vista (decisiones)
   memoria: 5,              // s que recuerdan dónde vieron u oyeron a alguien
   // radios de oído (m)
@@ -75,11 +75,24 @@ export const PERCEPCION = {
   pico: 30,
   pasosSprint: 20,
   pasos: 10,
+  cofre: 22,               // m: se oye un cofre que se abre
+  girarse: 25,             // m: a un ruido de alguien a menos de esto se gira a mirar (pasos, pico, cofre, obra)
+};
+
+/** Looteo: lo que ven y recuerdan del botín (todos eligen igual de bien qué les conviene). */
+export const LOOTEO = {
+  vista: 38,               // m: botín que ven si no hay nada en medio
+  oirCofre: 9,             // m: un cofre cerrado se oye (zumbido) aunque haya paredes
+  olvido: [0.14, 0.03] as [number, number], // probabilidad de no quedarse con algo que ha visto de lejos (consistencia)
+  deCamino: 10,            // m: a menos de esto coge lo que le sirva aunque no estuviera en su plan
+  deCaminoValioso: 16,     // m: lo mismo con armas que le faltan o curaciones buenas
+  mats: [150, 500] as [number, number], // objetivo de materiales (según lo que dé su spot)
+  explorar: 14,            // m: tamaño de las zonas del spot que marca como ya miradas
 };
 
 /** Combate y movimiento (los valores van de stat 0 a stat 100). */
 export const COMBATE = {
-  reaccion: [0.75, 0.18] as [number, number],          // s desde que ve a alguien hasta que dispara (decisiones)
+  reaccion: [0.5, 0.15] as [number, number],           // s desde que ve a alguien hasta que dispara (decisiones)
   giro: [3.5, 11] as [number, number],                 // rad/s al apuntar (aim)
   error: [0.06, 0.008] as [number, number],           // rad de error de apuntado (aim)
   fallo: [0.25, 0.03] as [number, number],             // probabilidad de un error grande cada vez que corrige (consistencia)

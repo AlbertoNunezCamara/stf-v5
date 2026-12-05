@@ -203,6 +203,13 @@ export class Simulacion {
         const pieza = col.cols[k].pieza;
         return Construccion.idDeColisionador(pieza) >= 0 || this.mundo.naturales.has(k) || (pieza >= 0 && this.destruccion.material(pieza) !== null);
       },
+      materialDe: (k) => {
+        const n = this.mundo.naturales.get(k);
+        if (n) return n;
+        const pieza = col.cols[k].pieza;
+        if (pieza < 0 || Construccion.idDeColisionador(pieza) >= 0) return null;
+        return this.destruccion.material(pieza) as IdMaterial | null;
+      },
     };
   }
 
@@ -277,8 +284,8 @@ export class Simulacion {
     p.paso(acc.mando, this.mundo.colision, DT);
     if (p.aire !== "no") return;
     if (acc.casilla !== null && acc.casilla !== c.inv.sel) c.inv.seleccionar(acc.casilla);
-    if (acc.abrir && !acc.abrir.abierto) { this.botin.abrir(acc.abrir, this.az); this.ev.sonido?.("cofre", acc.abrir.x, acc.abrir.y, acc.abrir.z); }
-    if (acc.recoger && this.botin.suelo.includes(acc.recoger)) this.recogerBot(c, acc.recoger);
+    if (acc.abrir && !acc.abrir.abierto) { this.botin.abrir(acc.abrir, this.az); this.ev.sonido?.("cofre", acc.abrir.x, acc.abrir.y, acc.abrir.z); this.ruido(c, PERCEPCION.cofre); }
+    if (acc.recoger && !acc.recoger.quitado) this.recogerBot(c, acc.recoger, acc.soltar);
     for (const o of [...this.botin.suelo]) if ((o.obj.tipo === "municion" || o.obj.tipo === "material") && Math.hypot(o.x - p.pos.x, o.y - p.pos.y, o.z - p.pos.z) < 1.3 && utilParaBot(c, o.obj)) this.recogerBot(c, o);
     if (acc.construir) this.construirPieza(c, acc.construir, acc.yawObra ?? p.yaw, acc.pitchObra);
     if (acc.hueco) this.construirHueco(c, acc.hueco);
@@ -294,12 +301,13 @@ export class Simulacion {
     if (r === null && c.inv.curando > 0 && c.inv.curando < DT * 1.5) this.ev.sonido?.("curar", p.pos.x, p.pos.y, p.pos.z);
   }
 
-  private recogerBot(c: Competidor, o: ObjetoSuelo) {
-    if (!utilParaBot(c, o.obj)) return;
+  /** El bot coge un objeto; soltar: la casilla que ha decidido cambiar por él (si no, lo que diga la valoración común). */
+  private recogerBot(c: Competidor, o: ObjetoSuelo, soltar: number | null = null) {
+    if (soltar === null && !utilParaBot(c, o.obj)) return;
     // arma o curación: suelta lo que cambia por ella (el arma peor del mismo tipo o la curación que menos vale)
     if (o.obj.tipo === "arma" || o.obj.tipo === "cura") {
-      const cambio = cambioInventario(c, o.obj);
-      if (cambio && cambio.suelta >= 0) this.botin.soltar(c.inv.sacar(cambio.suelta)!, o.x + 0.5, o.y, o.z + 0.3);
+      const i = soltar ?? cambioInventario(c, o.obj)?.suelta ?? -1;
+      if (i >= 0 && c.inv.casillas[i]) this.botin.soltar(c.inv.sacar(i)!, o.x + 0.5, o.y, o.z + 0.3);
     }
     const resto = c.inv.recoger(o.obj);
     this.botin.quitar(o);
