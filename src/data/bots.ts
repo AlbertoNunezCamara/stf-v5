@@ -67,7 +67,7 @@ export const PERCEPCION = {
   distanciaVista: 150,     // m
   campoVista: 2.6,         // rad (≈ 150°): fuera de ese cono no ven salvo muy cerca
   cerca: 1.5,              // m: solo se nota a alguien detrás si casi le toca (lo demás, por el oído)
-  periodo: [0.3, 0.1] as [number, number], // s entre comprobaciones de vista (decisiones)
+  periodo: [0.3, 0.07] as [number, number], // s entre comprobaciones de vista (decisiones)
   memoria: 5,              // s que recuerdan dónde vieron u oyeron a alguien
   // radios de oído (m)
   disparo: 90,
@@ -91,12 +91,13 @@ export const LOOTEO = {
   explorar: 14,            // m: tamaño de las zonas del spot que marca como ya miradas
 };
 
-/** Combate y movimiento (los valores van de stat 0 a stat 100). */
+/** Combate y movimiento (cada rango va de la stat más baja a la más alta, con la curva de lerpStat). */
 export const COMBATE = {
-  reaccion: [0.5, 0.15] as [number, number],           // s desde que ve a alguien hasta que dispara (decisiones)
-  giro: [3.5, 11] as [number, number],                 // rad/s al apuntar (aim)
-  error: [0.06, 0.008] as [number, number],           // rad de error de apuntado (aim)
-  fallo: [0.25, 0.03] as [number, number],             // probabilidad de un error grande cada vez que corrige (consistencia)
+  reaccion: [0.55, 0.12] as [number, number],          // s desde que ve a alguien hasta que dispara (decisiones)
+  giro: [3, 14] as [number, number],                   // rad/s al apuntar (aim)
+  error: [0.07, 0.004] as [number, number],           // rad de error de apuntado (aim)
+  fallo: [0.25, 0.02] as [number, number],             // probabilidad de un error grande cada vez que corrige (consistencia)
+  cabeza: [0.08, 0.6] as [number, number],             // probabilidad de apuntar a la cabeza en cada corrección (aim, curva de élite)
   distEscopeta: 11,                                    // m: más cerca, saca la escopeta
   distPelea: 45,                                       // m: más lejos no busca pelea (salvo si le disparan)
   alcanceFusil: 95,                                    // m: a un rival a la vista más cerca que esto se le dispara con fusil
@@ -106,10 +107,32 @@ export const COMBATE = {
   pausaRafaga: [0.45, 0.28] as [number, number],       // s entre ráfagas (aim)
   cambioArma: 55,                                      // aim a partir del cual tras el escopetazo saca el fusil
   construirCada: [1.4, 0.3] as [number, number],       // s entre piezas al defenderse (build)
-  pensar: [0.35, 0.12] as [number, number],            // s entre decisiones (decisiones)
+  pensar: [0.4, 0.1] as [number, number],              // s entre decisiones (decisiones)
+  decidir: [1.4, 0.3] as [number, number],             // s que tiene que durar un motivo para cambiar de idea (decisiones)
+  sesgo: [1.6, 0.1] as [number, number],               // cuánto se equivoca al valorar una pelea (decisiones), siempre igual con el mismo rival
+  reaccionObra: [0.7, 0.08] as [number, number],       // s desde que le dan hasta que construye (construcción)
 };
 
-export const lerpStat = (r: [number, number], stat: number) => r[0] + (r[1] - r[0]) * Math.max(0, Math.min(100, stat)) / 100;
+/**
+ * Valor según una stat (r[0] con la stat muy baja, r[1] con la stat muy alta), con curva: por debajo de 30 es lo peor,
+ * de 95 para arriba lo mejor, y entre medias los buenos se acercan mucho antes a lo mejor que con una recta (un 77 está
+ * al 88 % del máximo y un 55 al 56 %): la distancia entre los de mucha media y los de media baja es mucho mayor.
+ * Con los rangos de puntería, con 88 se falla menos de la mitad que con 75, y con 75 menos de la mitad que con 60.
+ */
+export const lerpStat = (r: [number, number], stat: number) => {
+  const t = Math.max(0, Math.min(1, (stat - 30) / 65));
+  return r[0] + (r[1] - r[0]) * (1 - Math.pow(1 - t, 1.7));
+};
+/**
+ * Curva de élite: casi nada hasta la media y mucho en lo más alto (lo que distingue a los mejores de verdad, como
+ * buscar la cabeza en cada tiro): con 90 de puntería se apunta a la cabeza más del doble que con 55.
+ */
+export const lerpElite = (r: [number, number], stat: number) => {
+  const t = Math.max(0, Math.min(1, (stat - 30) / 65));
+  return r[0] + (r[1] - r[0]) * Math.pow(t, 1.5);
+};
+/** Interpolación lineal de 0 a 100 (para lo que no es una stat, como la importancia del torneo). */
+export const lerpLineal = (r: [number, number], x: number) => r[0] + (r[1] - r[0]) * Math.max(0, Math.min(100, x)) / 100;
 
 /** Reboot (sección 9): tarjeta, furgoneta y con qué se reaparece. */
 export const REBOOT = {
@@ -129,7 +152,7 @@ export const ERRORES = {
 
 /** Peleas de construcción (de stat 0 a 100). */
 export const OBRA_BOT = {
-  intervalo: [0.32, 0.08] as [number, number],   // s entre piezas al hacer una caja o rampear
-  tiempoEdicion: [0.7, 0.16] as [number, number],// s para editar
+  intervalo: [0.4, 0.06] as [number, number],    // s entre piezas al hacer una caja o rampear
+  tiempoEdicion: [0.8, 0.12] as [number, number],// s para editar
   asomarse: [1.1, 2.2] as [number, number],      // s con la edición abierta para disparar
 };

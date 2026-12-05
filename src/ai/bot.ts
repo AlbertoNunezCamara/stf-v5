@@ -17,7 +17,7 @@ import { EstadoSurge, margenSurge } from "../sim/surge";
 import { TipoPieza, COSTE, REJILLA } from "../data/construccion";
 import { Objeto, ARMAS, CURAS, IdCura, IdMaterial, MATERIAL_MAX, MATERIALES, PICO } from "../data/objetos";
 import { VIDA_ARBOL, VIDA_ROCA } from "../sim/destruccion";
-import { PERCEPCION as PER, COMBATE, lerpStat, PERSONALIDADES, ERRORES, OBRA_BOT, REBOOT, LOOTEO } from "../data/bots";
+import { PERCEPCION as PER, COMBATE, lerpStat, lerpLineal, lerpElite, PERSONALIDADES, ERRORES, OBRA_BOT, REBOOT, LOOTEO } from "../data/bots";
 import { FASES } from "../data/tormenta";
 import { PERSONAJE as FISICA_BOT } from "../data/fisica";
 import { PUNTOS, RIESGO, puntosPuesto } from "../data/torneo";
@@ -287,10 +287,17 @@ export class CerebroBot {
   /** Cuándo oyó a cada rival curándose o recargando (es el momento de empujarle). */
   private ocupadoOido = new Map<Competidor, number>();
   private ahora = 0;
-  /** Subiendo con rampas para tomar altura (s que le quedan) y si tira la pieza que sostiene al rival. */
+  /** Subiendo con rampas para tomar altura (s que le quedan). */
   private tSubida = 0;
-  private tDecideRampa = 0;
-  private tirarRampa = false;
+  /** Lo que hace mientras no ve a su rival en la pelea (se decide una vez y se mantiene hasta que pasa algo). */
+  /** Cuándo acabó (o dejó) el último paso del plan: entre un paso y el siguiente no se pone a mirar alrededor. */
+  private tFinPaso = -99;
+  /** Cuándo se giró por última vez a mirar a cada rival que oye sin verle (no se gira una y otra vez por el mismo). */
+  private mirados = new Map<Competidor, number>();
+  private tactica: { o: Competidor; dec: "empujar" | "curar" | "aguantar" | "buscar"; hasta: number; desde: number } | null = null;
+  /** Cuándo construye en respuesta al daño que le acaban de hacer (−1: nada pendiente) y a qué daño respondió por última vez. */
+  private tReacObra = -1;
+  private tDanoAtendido = -99;
   /** Cuándo acabó su última pelea (después: caja y curarse, que los disparos atraen a otros). */
   private tFinPelea = -99;
   /** Camino que sigue (puntos por recorrer), adónde lleva y cuándo se calculó; sinCamino: no lo hay (va recto). */
@@ -329,7 +336,7 @@ export class CerebroBot {
   estado = "dirigible";
   // personalidad y errores
   private per;
-  /** 0 = nunca falla, 1 = falla todo lo que puede (según la consistencia). */
+  /** 0 = nunca falla, 1 = falla todo lo que puede (según la consistencia, con curva). */
   private fallo: number;
   /** Error de esta partida: rota tarde. */
   private tarde: boolean;
@@ -367,7 +374,8 @@ export class CerebroBot {
     this.retardoSalto = this.az.rango(0, 2.5);
     this.tPensar = this.az.rango(0, 0.3);
     this.per = PERSONALIDADES[c.personalidad];
-    this.fallo = (100 - (c.stats?.consistencia ?? 50)) / 100;
+    // con curva, como el resto de stats: los muy consistentes casi no tienen fallos de este tipo
+    this.fallo = lerpStat([0.9, 0.03], c.stats?.consistencia ?? 50);
     this.tarde = this.az.prob(ERRORES.rotacionTardia * this.fallo);
     this.reserva = (c.stats?.consistencia ?? 50) >= 60 ? ERRORES.reservaMateriales : 0;
   }
@@ -584,9 +592,12 @@ export class CerebroBot {
         this.oido = { x: r.x, y: r.y, z: r.z, t: r.t, disparo: r.radio >= PER.disparo };
       if (this.vistos.has(r.autor)) continue;
       // alguien cerca que no ve (pasos, pico, cofre, obra): se gira a mirar (antes cuanto mejor decide)
-      if (d < PER.girarse && r.radio <= PER.construir && this.modo !== "pelear" && (!this.mirar || ctx.tiempo > this.mirar.hasta + 3)) {
+      // (no se gira una y otra vez por el mismo: cada rato, más a menudo cuanto mejor decide)
+      if (d < PER.girarse && r.radio <= PER.construir && this.modo !== "pelear" && (!this.mirar || ctx.tiempo > this.mirar.hasta + 3)
+        && ctx.tiempo - (this.mirados.get(r.autor) ?? -99) > lerpStat([12, 4], this.s.decisiones)) {
         const reac = lerpStat(COMBATE.reaccion, this.s.decisiones);
         this.mirar = { x: r.x, z: r.z, desde: ctx.tiempo + reac, hasta: ctx.tiempo + reac + 0.9 };
+        this.mirados.set(r.autor, ctx.tiempo);
       }
       const e = d * 0.08;
       this.mem.set(r.autor, { x: r.x + this.az.rango(-e, e), y: r.y, z: r.z + this.az.rango(-e, e), t: ctx.tiempo, visto: false });
@@ -603,6 +614,76 @@ export class CerebroBot {
   }
 
   // ------------------------------------------------------------------ decisiones
+  //
+  // Como un jugador de verdad: decide y se compromete. Pelear, curarse, apartarse o seguir con lo suyo tienen una
+  // condición para entrar y otra más exigente para salir; los motivos para cambiar de idea tienen que durar un momento
+  // (menos cuanto mejor decide) y no se tira el dado en cada vistazo: lo que se equivoca al valorar una pelea es un
+  // sesgo fijo con cada rival (más grande cuanto peor decide).
+
+  /** Desde cuándo se cumple cada motivo para cambiar de idea. */
+  private motivos = new Map<string, number>();
+  /** Lo que se equivoca al valorar la pelea con cada rival (siempre lo mismo con el mismo). */
+  private sesgos = new Map<Competidor, number>();
+  /** Rivales con los que ha decidido no pelear y hasta cuándo (no le da más vueltas salvo que pase algo). */
+  private evitarHasta = new Map<Competidor, number>();
+  /** Cuándo empezó a apartarse de cada rival que le dispara de lejos (si no lo consigue, se planta). */
+  private evitandoDesde = new Map<Competidor, number>();
+  /** El rival al que presta atención (cambiar de rival cuesta). */
+  private foco: Competidor | null = null;
+
+  /** El motivo se cumple sin interrupción desde hace al menos t segundos. */
+  private durante(clave: string, cond: boolean, t: number): boolean {
+    if (!cond) { this.motivos.delete(clave); return false; }
+    let desde = this.motivos.get(clave);
+    if (desde === undefined) { desde = this.ahora; this.motivos.set(clave, desde); }
+    return this.ahora - desde >= t;
+  }
+
+  private sesgo(o: Competidor): number {
+    let v = this.sesgos.get(o);
+    if (v === undefined) { v = gauss(this.az) * lerpStat(COMBATE.sesgo, this.s.decisiones); this.sesgos.set(o, v); }
+    return v;
+  }
+
+  /**
+   * El rival al que atender: el visible más cercano o el recuerdo más reciente (mejor el mismo que el compañero, el que
+   * le dispara, el tocado o el ocupado). Peleando no cambia de rival por un instante: solo si otro le está dando (o está
+   * a punto de caer) y lo ve durante un momento.
+   */
+  private elegirRival(ctx: ContextoBot): Competidor | null {
+    const yo = this.c, p = yo.p, comp = yo.companero;
+    let enemigo: Competidor | null = null, mejor = Infinity;
+    for (const [o, m] of this.mem) {
+      const ve = this.vistos.has(o);
+      let d = Math.hypot(m.x - p.pos.x, m.z - p.pos.z) + (ve ? 0 : 40) + (ctx.tiempo - m.t) * 10 - (comp && o === comp.objetivoActual ? 20 : 0);
+      if (o === this.foco) d -= 15;
+      if (yo.atacante === o && yo.tDano > ctx.tiempo - 3) d -= 15;
+      if (ve) d -= this.debil(o) * 25 + (this.ocupado(o) ? 10 : 0);
+      if (d < mejor) { mejor = d; enemigo = o; }
+    }
+    const f = this.objetivo;
+    if (this.modo === "pelear" && f && enemigo && enemigo !== f && f.enJuego && this.mem.has(f)) {
+      const ve = this.vistos.has(enemigo);
+      const leDa = ve && yo.atacante === enemigo && yo.tDano > ctx.tiempo - 1;
+      const cae = ve && this.debil(enemigo) > 0.6 && !this.vistos.has(f);
+      if (!this.durante("cambioRival", leDa || cae, 0.4)) enemigo = f;
+    } else this.durante("cambioRival", false, 0);
+    this.foco = enemigo;
+    return enemigo;
+  }
+
+  private entrarPelea(o: Competidor) {
+    if (this.objetivo !== o) { this.sobreext = this.az.prob(ERRORES.sobreextender * this.fallo); this.muroRival = null; this.tactica = null; }
+    this.mirar = null;
+    this.modo = "pelear"; this.objetivo = o; this.c.objetivoActual = o; this.estado = "peleando con " + o.nombre;
+    this.durante("dejar", false, 0);
+  }
+
+  /** Se aparta de o (huyendo, con sigilo o retirándose a curarse) y, si evita > 0, no le busca pelea en ese tiempo. */
+  private apartarse(ctx: ContextoBot, o: Competidor, t: number, sigilo: boolean, estado: string, evita: number) {
+    this.modo = "huir"; this.huir = t; this.objetivo = o; this.sigilo = sigilo; this.estado = estado;
+    if (evita > 0) this.evitarHasta.set(o, ctx.tiempo + evita);
+  }
 
   private pensar(ctx: ContextoBot) {
     const yo = this.c, p = yo.p, comp = yo.companero, s = this.s;
@@ -619,114 +700,126 @@ export class CerebroBot {
     if (orden(yo, "evitarSurge") && this.margen < 30) distPelea = Math.max(distPelea * 1.4, 50);
     // con el reboot del compañero pendiente se evitan peleas (salvo que le disparen o estén encima)
     if (yo.tarjeta || (comp && !comp.vivo && ctx.reboot.tarjetas.some((k) => k.de === comp))) distPelea = Math.min(distPelea, 12);
-    // el compañero avisa de con quién pelea y de quién le dispara (más a menudo cuanto más compenetrados)
-    if (comp?.enJuego && Math.hypot(comp.p.pos.x - p.pos.x, comp.p.pos.z - p.pos.z) < 100 && this.az.prob(0.25 + yo.compenetracion / 130)) {
+    // el compañero avisa de con quién pelea y de quién le dispara (si están compenetrados)
+    if (comp?.enJuego && yo.compenetracion >= 30 && Math.hypot(comp.p.pos.x - p.pos.x, comp.p.pos.z - p.pos.z) < 100) {
       const o = comp.objetivoActual ?? (comp.tDano > ctx.tiempo - 2 ? comp.atacante : null);
       if (o && o.enJuego && !o.aliado(yo) && !this.vistos.has(o))
         this.mem.set(o, { x: o.p.pos.x + this.az.rango(-3, 3), y: o.p.pos.y, z: o.p.pos.z + this.az.rango(-3, 3), t: ctx.tiempo, visto: false });
     }
-    // enemigo: el visible más cercano; si no, el recuerdo más reciente (y mejor el mismo que el compañero, el que le
-    // dispara, el que está tocado o el que está ocupado recargando, curándose o con otro)
-    let enemigo: Competidor | null = null, mejor = Infinity;
-    for (const [o, m] of this.mem) {
-      const ve = this.vistos.has(o);
-      let d = Math.hypot(m.x - p.pos.x, m.z - p.pos.z) + (ve ? 0 : 40) + (ctx.tiempo - m.t) * 10 - (comp && o === comp.objetivoActual ? 20 : 0);
-      if (o === this.objetivo) d -= 8;
-      if (yo.atacante === o && yo.tDano > ctx.tiempo - 3) d -= 15;
-      if (ve) d -= this.debil(o) * 25 + (this.ocupado(o) ? 10 : 0);
-      if (d < mejor) { mejor = d; enemigo = o; }
-    }
+    const enemigo = this.elegirRival(ctx);
     const armado = yo.armaUsable("escopeta") >= 0 || yo.armaUsable("fusil") >= 0;
     const dEnemigo = enemigo ? Math.hypot(enemigo.p.pos.x - p.pos.x, enemigo.p.pos.z - p.pos.z) : Infinity;
     const visible = !!enemigo && this.vistos.has(enemigo);
     // la zona aprieta: aunque pelee, se moverá hacia ella
     this.urgente = this.zonaUrgente(ctx);
-    // retirarse con poca vida (si sabe y no se está sobreextendiendo): caja y curarse, o salir corriendo
+    // apartándose o retirándose: lo termina
     if (this.modo === "huir" && this.huir > 0) return;
-    // (huir corriendo de cerca es regalar la espalda: sin caja posible, solo se va si el rival está lejos o no le ve;
-    // y si el rival también está tocado, se remata)
+    const tDecidir = lerpStat(COMBATE.decidir, s.decisiones);
     const puedeCaja = s.build >= 40 && yo.materiales >= 5 * COSTE && !this.encajado(ctx);
-    const rivalTocado = visible && this.debil(enemigo!) > 0.55;
-    if (this.modo === "pelear" && enemigo && p.vida + p.escudo < 50 && !this.sobreext && dEnemigo > 5 && this.curaUtil() >= 0
-      && !rivalTocado && (puedeCaja || dEnemigo > 25 || !visible) && this.az.prob(0.35 + s.decisiones / 200)) {
-      // antes de cubrirse, si el rival tiene más vida que él, suelta un tiro para igualar (si lo tiene a tiro)
-      const masVida = visible && enemigo.p.vida + enemigo.p.escudo > p.vida + p.escudo && dEnemigo < 45 && armado;
-      if (masVida && ctx.tiempo - this.tTiroCaja > 5) { this.tTiroCaja = ctx.tiempo; return; }
-      if (ctx.tiempo - this.tTiroCaja < 1 && this.tUltimoTiro < this.tTiroCaja) return;
-      this.modo = "huir"; this.huir = 4; this.objetivo = enemigo; this.estado = "retirándose"; this.sigilo = false;
-      if (puedeCaja) this.cola = caja(p.pos.x, p.pos.y, p.pos.z, enemigo.p.pos.x - p.pos.x, enemigo.p.pos.z - p.pos.z);
-      return;
-    }
+    const meDisparan = !!enemigo && yo.tDano > ctx.tiempo - 3 && yo.atacante === enemigo;
     // sin arma solo se pelea a pico si le están pegando a bocajarro; si no, primero a lotear
     const aPico = !armado && dEnemigo < 3.5 && yo.tDano > ctx.tiempo - 1.5;
-    // pelea si está a la distancia de su personalidad, si ya estaba peleando con él o si le están disparando
-    const meDisparan = yo.tDano > ctx.tiempo - 3 && yo.atacante === enemigo;
     const persigue = this.per.persigue * (this.sobreext ? 2 : 1);
-    // ¿qué le beneficia más: ir a por la kill o seguir posicionándose? (los que se sobreextienden se lo creen todo)
-    const valor = enemigo ? this.valorPelea(ctx, enemigo) + (this.sobreext ? 1.5 : 0) : 0;
+    // ¿qué le beneficia más: ir a por la kill o seguir posicionándose? (con su forma de equivocarse con este rival;
+    // los que se sobreextienden se lo creen todo)
+    const valor = enemigo ? this.valorPelea(ctx, enemigo) + this.sesgo(enemigo) + (this.sobreext ? 1.5 : 0) : 0;
     this.valor = valor;
-    const sigue = this.modo === "pelear" && this.objetivo === enemigo;
-    // no le conviene: si el rival aún no le ataca, se aparta (aunque se lo cruce); si ya le dispara, se cubre y se va si sabe
-    // (lo de no atacarle ya va en «quiere»: sigue con lo suyo); huir solo si le disparan de lejos y no va justo de zona
     const t = ctx.tormenta, zona = t.estado === "final" ? t.actual : t.siguiente;
     const vaJusto = t.fuera(p.pos.x, p.pos.z) || Math.hypot(p.pos.x - zona.x, p.pos.z - zona.z) > zona.r * 0.9;
-    const evitar = enemigo && !sigue && this.modo !== "huir" && valor < -2.5 && meDisparan && dEnemigo > 12 && !vaJusto && this.az.prob(s.decisiones / 130);
-    if (enemigo && evitar) {
-      this.modo = "huir"; this.huir = 3; this.objetivo = enemigo; this.estado = "evitando a " + enemigo.nombre; this.sigilo = false;
-      if (s.build >= 40 && yo.materiales >= 2 * COSTE) this.cola = [muroHacia(p.pos.x, p.pos.y, p.pos.z, enemigo.p.pos.x - p.pos.x, enemigo.p.pos.z - p.pos.z)];
-      return;
-    }
-    const atacaYa = enemigo && (meDisparan || (enemigo.objetivoActual === yo && dEnemigo < RIESGO.encontronazo));
     // alcance útil de lo que lleva: con fusil se pica desde lejos; con escopeta solo, hay que estar cerca
     const alcance = yo.armaUsable("fusil") >= 0 ? COMBATE.alcanceFusil : yo.armaUsable("escopeta") >= 0 ? COMBATE.alcanceEscopeta : 0;
     // si le ve y él también le está mirando, apartarse sale caro: la pelea llega igual
     const meVe = visible && enemigo!.objetivoActual === yo;
+    const meMira = visible && (meVe || Math.abs(difAngulo(enemigo!.p.yaw, yawHacia(p.pos.x - enemigo!.p.pos.x, p.pos.z - enemigo!.p.pos.z))) < 0.7);
     // al final de la partida (círculos pequeños, pocos vivos) no hay dónde esconderse
-    const final = ctx.tormenta.fase >= FASES.length - 2 || ctx.equiposVivos <= (ctx.torneo.duos ? 3 : 4);
+    const final = t.fase >= FASES.length - 2 || ctx.equiposVivos <= (ctx.torneo.duos ? 3 : 4);
     // a quien está tocado, recargando o curándose se le empuja
     const oportunidad = visible && (this.debil(enemigo!) > 0.55 || this.ocupado(enemigo!)) && dEnemigo < Math.max(distPelea, 45);
-    const quiere = (dEnemigo < RIESGO.encontronazo && (valor > -2.5 || atacaYa)) || meDisparan
-      || (valor > 0 && dEnemigo < distPelea)
-      || (sigue && valor > -1.5 && dEnemigo < distPelea + persigue)
-      // a la vista y a tiro: se le dispara (en los torneos importantes, de lejos solo si compensa)
-      || (visible && dEnemigo < alcance && (valor > -1.5 - s.aim / 50 + ctx.torneo.importancia * 1.2 || meVe || final))
-      || (final && dEnemigo < Math.max(distPelea, 55) && valor > -4)
-      || oportunidad;
-    // de cerca (menos de 15 m) y a la vista no se sigue con lo suyo: si el rival no le ha visto, le dispara primero
-    // (si le compensa); si le está mirando o disparando, planta cara (o se cubre si va muy mal); si no le compensa
-    // y aún no le ha visto, se aparta sin hacer ruido. Sin arma y viéndole un rival armado, sale corriendo.
-    const meMira = visible && (enemigo!.objetivoActual === yo
-      || Math.abs(difAngulo(enemigo!.p.yaw, yawHacia(p.pos.x - enemigo!.p.pos.x, p.pos.z - enemigo!.p.pos.z))) < 0.7);
-    if (visible && dEnemigo < 15 && !sigue && this.modo !== "huir") {
-      if (armado) {
-        const primerTiro = !meMira && !meDisparan && valor > -3.5 - this.per.riesgo && p.vida + p.escudo >= 45;
-        const plantaCara = (meMira || meDisparan) && (valor > -6 || !puedeCaja || dEnemigo < 6);
-        if (primerTiro || plantaCara) {
-          if (this.objetivo !== enemigo) { this.sobreext = this.az.prob(ERRORES.sobreextender * this.fallo); this.muroRival = null; }
-          this.modo = "pelear"; this.objetivo = enemigo; yo.objetivoActual = enemigo; this.mirar = null;
-          this.estado = "peleando con " + enemigo!.nombre; return;
-        }
-        if (!meMira) {
-          this.modo = "huir"; this.huir = 2.5; this.objetivo = enemigo; this.sigilo = true; this.estado = "apartándose de " + enemigo!.nombre; return;
-        }
-      } else if (meMira && enemigo!.armaUsable("fusil") + enemigo!.armaUsable("escopeta") > -2 && !aPico) {
-        this.modo = "huir"; this.huir = 2.5; this.objetivo = enemigo; this.sigilo = false; this.estado = "huyendo de " + enemigo!.nombre; return;
+    const atacaYa = !!enemigo && (meDisparan || (enemigo.objetivoActual === yo && dEnemigo < RIESGO.encontronazo));
+    let dejando = false;
+
+    // ---- peleando: sigue hasta que haya un motivo claro (y que dure) para dejarlo
+    if (this.modo === "pelear" && enemigo && enemigo === this.objetivo) {
+      // con poca vida y curas: caja y a curarse (o salir de ahí si no hay caja y el rival está lejos o no le ve); los que
+      // peor deciden apuran demasiado. Si el rival también está tocado, se remata; si se sobreextiende, ni se lo plantea
+      const rivalTocado = visible && this.debil(enemigo) > 0.55;
+      if (p.vida + p.escudo < lerpStat([35, 50], s.decisiones) && !this.sobreext && dEnemigo > 5 && this.curaUtil() >= 0 && !rivalTocado
+        && (puedeCaja || dEnemigo > 25 || !visible)) {
+        // antes de cubrirse, si el rival tiene más vida que él, suelta un tiro para igualar (si lo tiene a tiro)
+        const masVida = visible && enemigo.p.vida + enemigo.p.escudo > p.vida + p.escudo && dEnemigo < 45 && armado;
+        if (masVida && ctx.tiempo - this.tTiroCaja > 5) { this.tTiroCaja = ctx.tiempo; return; }
+        if (ctx.tiempo - this.tTiroCaja < 1 && this.tUltimoTiro < this.tTiroCaja) return;
+        this.apartarse(ctx, enemigo, 4, false, "retirándose", 0);
+        if (puedeCaja) this.cola = caja(p.pos.x, p.pos.y, p.pos.z, enemigo.p.pos.x - p.pos.x, enemigo.p.pos.z - p.pos.z);
+        return;
       }
+      // dejarlo: no le compensa (de verdad y durante un rato) y puede irse sin regalar la espalda; se le ha ido muy
+      // lejos; o se ha quedado sin arma
+      const atado = (meDisparan && dEnemigo < 15) || final || oportunidad;
+      const noCompensa = valor < -2.5 && !atado && (dEnemigo > 15 || !visible);
+      const seVa = dEnemigo > distPelea + persigue + 20 && !meDisparan && !oportunidad;
+      const sinArma = !armado && !aPico;
+      if (!this.durante("dejar", noCompensa || seVa || sinArma, sinArma ? 0 : tDecidir)) return;
+      this.evitarHasta.set(enemigo, ctx.tiempo + (noCompensa ? 10 : 4));
+      dejando = true;
     }
-    if (enemigo && quiere && (armado || aPico)) {
-      this.mirar = null;
-      if (this.objetivo !== enemigo) { this.sobreext = this.az.prob(ERRORES.sobreextender * this.fallo); this.muroRival = null; }
-      this.modo = "pelear"; this.objetivo = enemigo; yo.objetivoActual = enemigo; this.estado = "peleando con " + enemigo.nombre; return;
+
+    // ---- curándose: lo termina salvo que le estén dando, tenga a alguien encima o la zona apriete
+    if (this.modo === "curar" && this.curaUtil() >= 0) {
+      const enc = this.encajado(ctx);
+      const interrumpe = (meDisparan && yo.tDano > ctx.tiempo - 0.6) || (visible && dEnemigo < (enc ? 6 : 25)) || !!this.urgente;
+      if (!interrumpe) return;
     }
+
+    if (enemigo && !dejando) {
+      const evitado = (this.evitarHasta.get(enemigo) ?? -1) > ctx.tiempo;
+      // le disparan de lejos y no le compensa: muro y fuera (si no va justo de zona y puede cubrirse o está lejos); los
+      // que deciden peor solo se van cuando va muy mal. Si ya lo ha intentado y le siguen dando, se planta: correr en
+      // campo abierto con alguien dándole es regalar la kill
+      const inicio = this.evitandoDesde.get(enemigo) ?? -99;
+      const yaEvita = ctx.tiempo - inicio < 8, leSiguenDando = yaEvita && ctx.tiempo - inicio > 4 && yo.tDano > ctx.tiempo - 1;
+      if (meDisparan && dEnemigo > 12 && !vaJusto && valor < lerpStat([-6, -2.5], s.decisiones) && this.modo !== "pelear" && !leSiguenDando
+        && ((s.build >= 40 && yo.materiales >= 2 * COSTE) || dEnemigo > 40)) {
+        if (!yaEvita) this.evitandoDesde.set(enemigo, ctx.tiempo);
+        this.apartarse(ctx, enemigo, 3, false, "evitando a " + enemigo.nombre, 8);
+        if (s.build >= 40 && yo.materiales >= 2 * COSTE) this.cola = [muroHacia(p.pos.x, p.pos.y, p.pos.z, enemigo.p.pos.x - p.pos.x, enemigo.p.pos.z - p.pos.z)];
+        return;
+      }
+      // de cerca (menos de 15 m) y a la vista no se sigue con lo suyo: si el rival no le ha visto, le dispara primero
+      // (si le compensa); si le está mirando o disparando, planta cara (o se cubre si va muy mal); si no le compensa
+      // y aún no le ha visto, se aparta sin hacer ruido. Sin arma y viéndole un rival armado, sale corriendo.
+      if (visible && dEnemigo < 15) {
+        if (armado) {
+          const primerTiro = !meMira && !meDisparan && !evitado && valor > -3.5 - this.per.riesgo && p.vida + p.escudo >= 45;
+          const plantaCara = (meMira || meDisparan) && (valor > -6 || !puedeCaja || dEnemigo < 6);
+          if (primerTiro || plantaCara) { this.entrarPelea(enemigo); return; }
+          if (!meMira) { this.apartarse(ctx, enemigo, 2.5, true, "apartándose de " + enemigo.nombre, 6); return; }
+        } else if (meMira && enemigo.armaUsable("fusil") + enemigo.armaUsable("escopeta") > -2 && !aPico) {
+          this.apartarse(ctx, enemigo, 2.5, false, "huyendo de " + enemigo.nombre, 0); return;
+        }
+      }
+      // ¿va a por él? (con uno al que ha decidido evitar, solo si se le echa encima o se lo pone a huevo)
+      const quiere = evitado
+        ? (meDisparan && (dEnemigo < 25 || yo.tDano > ctx.tiempo - 1)) || oportunidad || (final && dEnemigo < 30)
+        : (dEnemigo < RIESGO.encontronazo && (valor > -2.5 || atacaYa)) || meDisparan
+          || (valor > 0 && dEnemigo < distPelea)
+          // a la vista y a tiro: se le dispara (en los torneos importantes, de lejos solo si compensa)
+          || (visible && dEnemigo < alcance && (valor > -1.5 - s.aim / 50 + ctx.torneo.importancia * 1.2 || meVe || final))
+          || (final && dEnemigo < Math.max(distPelea, 55) && valor > -4)
+          || oportunidad;
+      if (quiere && (armado || aPico)) { this.entrarPelea(enemigo); return; }
+    }
+    if (this.modo === "curar" && this.curaUtil() >= 0 && !(visible && dEnemigo < 25) && !this.urgente) return;
     this.objetivo = null;
     yo.objetivoActual = null;
     this.cerrarPeek();
+    this.tactica = null;
     if (this.modo === "pelear") this.tFinPelea = ctx.tiempo;
     const ultimoPeligro = Math.max(yo.tDano, ...[...this.mem.values()].map((m) => m.t), -99);
     const resguardado = this.encajado(ctx) && ctx.tiempo - yo.tDano > 1.2;
     // tras una pelea (o con gente cerca) no se espera: caja y a curarse (los disparos atraen a otros)
     const cubrirse = s.build >= 35 && yo.materiales >= 5 * COSTE && ctx.tiempo - yo.tDano > 0.8 && !visible;
-    if (this.curaUtil() >= 0 && (ctx.tiempo - ultimoPeligro > 2.5 || resguardado || cubrirse) && !ctx.tormenta.fuera(p.pos.x, p.pos.z)) {
+    if (this.curaUtil() >= 0 && (ctx.tiempo - ultimoPeligro > 2.5 || resguardado || cubrirse) && !t.fuera(p.pos.x, p.pos.z)) {
       this.modo = "curar"; this.estado = "curándose"; return;
     }
     if (this.modo === "curar") { this.c.inv.curando = 0; this.cubiertoCura = false; }
@@ -771,7 +864,7 @@ export class CerebroBot {
     const ultimo = o ? !o.companero?.vivo : false;
     const gana = PUNTOS.eliminacion + (ultimo ? puntosPuesto(duos, n - 1) - puntosPuesto(duos, n) : 0);
     const elite = Math.max(0, yoN - ctx.nivelMedio - RIESGO.elite) / 6;
-    let peso = lerpStat(RIESGO.pesoMuerte, ctx.torneo.importancia * 100);
+    let peso = lerpLineal(RIESGO.pesoMuerte, ctx.torneo.importancia * 100);
     // coach: prioridad a las kills (valen más) o a la posición (morir cuesta más)
     const prioridad = orden(yo, "prioridad");
     const gana2 = prioridad === "kills" ? gana * 1.6 : gana;
@@ -1071,7 +1164,8 @@ export class CerebroBot {
     const armado = yo.armaUsable("fusil") >= 0 || yo.armaUsable("escopeta") >= 0;
     const aguanta = (this.per.riesgo > 0.5 ? 3 : this.per.riesgo >= 0 ? 2 : 1) + (armado && this.valorPelea(ctx, null) > -1 ? 1 : 0);
     const quedan = ctx.botin.cofres.filter((c) => !c.abierto && this.cofresConocidos.has(c.id) && dentro(c.x, c.z, s)).length;
-    if (rivales <= aguanta && !(quedan <= 1 && this.az.prob(0.5))) return null;
+    // (si ya no le queda casi nada que sepa, con alguien en el spot se va: salvo los agresivos, que van a por él)
+    if (rivales <= aguanta && !(quedan <= 1 && this.per.riesgo < 0.5)) return null;
     let mejor: Spot | null = null, nota = -Infinity;
     for (const sp of ctx.spots) {
       if (sp === s) continue;
@@ -1220,7 +1314,8 @@ export class CerebroBot {
     // al volver de una pelea o de curarse, los que piensan rápido rehacen (el botín del caído, la zona, otra ruta)
     if (this.trasPelea) { this.trasPelea = false; if (s.decisiones >= 30 || !this.plan.length) return "tras la pelea"; }
     if (this.replanYa) { this.replanYa = false; return "spot"; }
-    if (!this.plan.length) return ctx.tiempo < this.tQuieto && !t.fuera(this.c.p.pos.x, this.c.p.pos.z) ? null : hace > 1.2 ? "plan terminado" : null;
+    // se le ha acabado el plan: rehace enseguida (sin quedarse parado mirando alrededor)
+    if (!this.plan.length) return ctx.tiempo < this.tQuieto && !t.fuera(this.c.p.pos.x, this.c.p.pos.z) ? null : hace > 1.2 || this.tFinPaso > this.tPlan ? "plan terminado" : null;
     // ha visto botín nuevo (un cofre, algo que le sirve): lo mete en su ruta
     if (this.novedad && hace > 1) { this.novedad = false; return "botín nuevo"; }
     // un paso ha dejado de valer: los buenos rehacen enseguida; los malos siguen con lo que les queda
@@ -1390,6 +1485,7 @@ export class CerebroBot {
   private soltarTarea() {
     const t = this.tarea;
     this.tarea = null;
+    this.tFinPaso = this.ahora;
     if (t && this.plan[0] === t) this.plan.shift();
     if (t?.tipo === "ir" && (t.motivo === "explorar" || t.motivo === "spot")) this.replanYa = true;
   }
@@ -1418,6 +1514,8 @@ export class CerebroBot {
       this.estado = "mirando un ruido";
       return;
     }
+    // recién acabado un paso (abrir, coger): sigue a lo suyo mientras piensa el siguiente, sin girarse
+    if (!t && ctx.tiempo - this.tFinPaso < 0.6) { a.mando.adelante = 0; return; }
     if (!t) {
       // en posición: vigilando hacia donde puede venir alguien (el último rival conocido o, si no, hacia fuera de la
       // zona, que es por donde llegan), barriendo a un lado y a otro; agachado
@@ -1655,8 +1753,7 @@ export class CerebroBot {
     const esc = yo.armaUsable("escopeta"), fus = yo.armaUsable("fusil");
     const balas = (i: number) => { const x = i >= 0 ? yo.inv.casillas[i] : null; return x?.tipo === "arma" ? x.balas : 0; };
     // rival más alto sobre una construcción suya: los que saben le tiran la pieza de debajo con el fusil (pierde la altura)
-    if (ctx.tiempo >= this.tDecideRampa) { this.tDecideRampa = ctx.tiempo + 2; this.tirarRampa = this.az.prob(0.2 + s.build / 160 + s.decisiones / 300); }
-    const bajo = this.tirarRampa && fus >= 0 && s.build >= 40 && ty - p.pos.y > 1.8 && d < 45 ? this.piezaBajo(ctx, o, ojo) : null;
+    const bajo = fus >= 0 && s.build >= 40 && s.decisiones >= 45 && ty - p.pos.y > 1.8 && d < 45 ? this.piezaBajo(ctx, o, ojo) : null;
     let casilla = bajo ? fus : d < COMBATE.distEscopeta && esc >= 0 ? esc : fus >= 0 ? fus : esc;
     if (casilla === esc && fus >= 0 && (balas(esc) === 0 || ctx.tiempo < this.tCambioFusil)) casilla = fus;
     else if (casilla === fus && esc >= 0 && balas(fus) === 0 && balas(esc) > 0 && d < 25) casilla = esc;
@@ -1673,7 +1770,7 @@ export class CerebroBot {
       const grande = this.az.prob(lerpStat(COMBATE.fallo, s.consistencia)) ? 4 : 1;
       this.errYaw = gauss(this.az) * sigma * grande;
       this.errPitch = gauss(this.az) * sigma * 0.7 * grande;
-      this.cabeza = this.az.prob(0.1 + s.aim / 300);
+      this.cabeza = this.az.prob(lerpElite(COMBATE.cabeza, s.aim));
     }
     const vuelo = datos ? d / datos.velocidad : 0;
     // adelanta el movimiento (los buenos lo calculan mejor)
@@ -1686,7 +1783,7 @@ export class CerebroBot {
 
     // piece control: ¿hay una pieza del rival entre los dos? se dispara a ella y, cuando cae, se ocupa el hueco
     const romper = this.controlPiezas(ctx, a, ojo, tx, ty, tz, d, visible) || !!bajo;
-    if (bajo) this.estado = "tirando la rampa de " + o.nombre;
+    this.estado = bajo ? "tirando la rampa de " + o.nombre : visible ? "peleando con " + o.nombre : this.estado;
     // disparar: viéndole, tras el tiempo de reacción y con la mira encima (tolerancia: lo que ocupa el cuerpo a esa distancia)
     const reaccion = lerpStat(COMBATE.reaccion, s.decisiones);
     const desde = this.vistos.get(o) ?? Infinity;
@@ -1735,8 +1832,14 @@ export class CerebroBot {
     const enc = this.encajado(ctx);
     const quieto = this.peek !== null || (!visible && enc);
     const m = a.mando;
-    // un respiro (no le ve desde hace un momento y no es el momento de empujarle): se cura si le da tiempo
-    if (!visible && !romper && !this.peek && !this.urgente && this.curaEnPausa(ctx, a, rec, enc)) return;
+    // sin verle: decide una vez qué hace (empujar, curarse si le da tiempo, aguantar el ángulo o ir a buscarle) y lo
+    // mantiene hasta que pasa algo (le vuelve a ver, le dan, le oye curarse o recargar) o se acaba el tiempo que se da
+    let tc: "empujar" | "curar" | "aguantar" | "buscar" = "aguantar";
+    if (visible) this.tactica = null;
+    else if (!romper && !this.peek && !this.urgente) {
+      tc = this.tacticaSinVer(ctx, rec, enc);
+      if (tc === "curar") { if (this.curaEnPausa(a, enc)) return; this.tactica = null; tc = "aguantar"; }
+    }
 
     // moverse: si la zona aprieta, hacia ella (disparando por el camino); si no, a la distancia de su arma,
     // de lado y saltando algo; a tiros sueltos, agachado
@@ -1746,7 +1849,8 @@ export class CerebroBot {
       this.estado = "rotando y peleando con " + o.nombre;
     } else if (quieto) {
       m.adelante = 0; m.derecha = 0;
-    } else if (visible) {
+    } else if (visible || (!romper && !this.tactica && perdidoT < 0.6)) {
+      // (si acaba de perderle de vista un instante, sigue igual: no se para por un parpadeo)
       // distancia preferida: escopeta pegado; fusil a media distancia (los agresivos se acercan, sobre todo si el rival está tocado)
       const empuja = this.debil(o) > 0.5 || this.ocupado(o) || this.per.riesgo > 0.5;
       const pref = !datos ? 1 : datos.perdigones > 1 ? 3.5 : empuja ? 10 : 22;
@@ -1764,13 +1868,11 @@ export class CerebroBot {
       // sobreextiende), va a por él apuntando a donde estaba; si no, aguanta el ángulo (agachado, apuntando a donde
       // asomará, recargando) y solo pasado un rato se acerca con cuidado
       const dh = Math.hypot(tx - p.pos.x, tz - p.pos.z);
-      if (dh < 2.5) { this.mem.delete(o); this.objetivo = null; this.modo = "mover"; this.tPensar = 0; return; }
-      const perdido = ctx.tiempo - rec.t;
-      const empujar = this.debil(o) > 0.45 || this.ocupado(o) || this.per.riesgo > 0.7 || this.margen < 0 || this.sobreext;
-      if (empujar || perdido > 2.5 + this.s.decisiones / 50) {
-        this.moverMirando(ctx, a, dt, tx, ty, tz, empujar && dh > 8);
+      if (dh < 2.5) { this.mem.delete(o); this.objetivo = null; this.modo = "mover"; this.tactica = null; this.tPensar = 0; return; }
+      if (tc === "empujar" || tc === "buscar") {
+        this.moverMirando(ctx, a, dt, tx, ty, tz, tc === "empujar" && dh > 8);
         if (a.casilla === -1 && casilla >= 0 && !a.disparar) a.casilla = casilla;
-        this.estado = (empujar ? "empujando a " : "buscando a ") + o.nombre;
+        this.estado = (tc === "empujar" ? "empujando a " : "buscando a ") + o.nombre;
       } else {
         m.adelante = 0; m.derecha = 0;
         m.agachar = true;
@@ -1796,17 +1898,24 @@ export class CerebroBot {
     }
     // construir: caja si le dan (los buenos), muro o rampa si no; rampas con muro delante si el rival está más alto;
     // en campo abierto contra un fusil, un muro para cubrirse mientras se pica
+    // al recibir daño (una vez por tanda de daño), pasado su tiempo de reacción: los que construyen bien se meten en una
+    // caja (y desde ahí, ediciones para disparar), salvo que estén rematando a un rival tocado; los demás, muro o rampa
+    // para cortar la línea de tiro
+    if (yo.tDano > ctx.tiempo - 0.5 && yo.atacante && yo.tDano > this.tDanoAtendido + 1 && this.tReacObra < 0 && !enc) {
+      this.tDanoAtendido = yo.tDano;
+      if (s.build >= 25) this.tReacObra = ctx.tiempo + lerpStat(COMBATE.reaccionObra, s.build) * this.az.rango(0.85, 1.2);
+    }
+    if (this.tReacObra >= 0 && (ctx.tiempo > this.tReacObra + 1.5 || enc)) this.tReacObra = -1;
     if (this.tConstruir <= 0 && !this.cola.length && !this.peek && yo.materiales >= COSTE && !a.hueco) {
-      const dano = yo.tDano > ctx.tiempo - 0.5 && yo.atacante;
-      const reaccion = this.az.prob(dt * (2 + s.build / 12));   // tarda en reaccionar según la stat
-      if (dano && s.build >= 55 && !enc && yo.materiales >= 5 * COSTE && reaccion && this.az.prob(0.35 + s.build / 220) && !this.urgente) {
-        const at = yo.atacante!;
-        this.cola = caja(p.pos.x, p.pos.y, p.pos.z, at.p.pos.x - p.pos.x, at.p.pos.z - p.pos.z);
-        this.estado = "caja contra " + at.nombre;
-      } else if (dano && !enc && reaccion && this.az.prob(0.3 + s.build / 150)) {
-        const at = yo.atacante!;
+      const at = yo.atacante;
+      const reacciona = this.tReacObra >= 0 && ctx.tiempo >= this.tReacObra && !!at && at.enJuego;
+      if (reacciona) this.tReacObra = -1;
+      if (reacciona && s.build >= 55 && yo.materiales >= 5 * COSTE && !this.urgente && !(at === o && this.debil(o) > 0.55 && p.vida + p.escudo >= 100)) {
+        this.cola = caja(p.pos.x, p.pos.y, p.pos.z, at!.p.pos.x - p.pos.x, at!.p.pos.z - p.pos.z);
+        this.estado = "caja contra " + at!.nombre;
+      } else if (reacciona) {
         a.construir = this.urgente || this.piezaDefensa++ % 2 === 0 ? "muro" : "rampa";
-        a.yawObra = yawHacia(at.p.pos.x - p.pos.x, at.p.pos.z - p.pos.z);
+        a.yawObra = yawHacia(at!.p.pos.x - p.pos.x, at!.p.pos.z - p.pos.z);
         a.disparar = false;
         this.tConstruir = lerpStat(COMBATE.construirCada, s.build);
       } else if (ty - p.pos.y > 2.6 && d < 30 && !enc && !this.urgente && this.az.prob(dt * (1 + s.build / 25))) {
@@ -1826,19 +1935,50 @@ export class CerebroBot {
   }
 
   /**
-   * Un respiro en la pelea (no le ve desde hace un momento, el rival no está tocado ni curándose, y no le tiene encima):
-   * se cura si le da tiempo (lo rápido siempre; lo largo, solo metido en su caja).
+   * Sin ver a su rival: qué hace y hasta cuándo. Empuja si es el momento (rival tocado u ocupado, es agresivo, va por
+   * debajo en el surge o se sobreextiende); si no, se cura si le da tiempo; si no, aguanta el ángulo (agachado,
+   * apuntando a donde asomará) y, pasado un rato, va a buscarle con cuidado. Lo cambia si le vuelven a dar o si le oye
+   * curarse o recargar.
    */
-  private curaEnPausa(ctx: ContextoBot, a: AccionBot, rec: Recuerdo, enc: boolean): boolean {
-    const yo = this.c, p = yo.p, o = this.objetivo!;
+  private tacticaSinVer(ctx: ContextoBot, rec: Recuerdo, enc: boolean): "empujar" | "curar" | "aguantar" | "buscar" {
+    const o = this.objetivo!, yo = this.c, s = this.s;
+    let tc = this.tactica;
+    if (tc && (tc.o !== o || ctx.tiempo > tc.hasta || (yo.tDano > tc.desde && tc.dec !== "empujar") || (tc.dec !== "empujar" && this.ocupado(o)))) tc = null;
+    if (tc) return tc.dec;
     const perdido = ctx.tiempo - rec.t;
-    if (perdido < 0.6 || (Math.hypot(rec.x - p.pos.x, rec.z - p.pos.z) < 7 && !enc)) return false;
-    // es el momento de ir a por él (o el bot es de los que empujan y va entero)
-    if (this.debil(o) > 0.45 || this.ocupado(o) || this.margen < 0 || (this.per.riesgo > 0.7 && p.vida + p.escudo > 120)) return false;
+    const empujar = this.debil(o) > 0.45 || this.ocupado(o) || this.per.riesgo > 0.7 || this.margen < 0 || this.sobreext;
+    // recién perdido de vista: un momento a ver si vuelve a asomar
+    if (!empujar && perdido < 0.6) return "aguantar";
+    const aguanta = 2.5 + s.decisiones / 50;
+    const ci = empujar ? -1 : this.curaEnPausaPosible(ctx, rec, enc);
+    const cu = ci >= 0 ? yo.inv.casillas[ci] : null;
+    const [dec, dur]: ["empujar" | "curar" | "aguantar" | "buscar", number] = empujar ? ["empujar", 4]
+      : cu?.tipo === "cura" ? ["curar", CURAS[cu.cura].tiempo + 0.6]
+      : perdido < aguanta ? ["aguantar", aguanta - perdido] : ["buscar", 6];
+    this.tactica = { o, dec, hasta: ctx.tiempo + dur, desde: ctx.tiempo };
+    return dec;
+  }
+
+  /**
+   * ¿Le da tiempo a curarse sin ver a su rival? (no le tiene encima y la curación es rápida, o está metido en su caja):
+   * casilla de la curación o −1.
+   */
+  private curaEnPausaPosible(ctx: ContextoBot, rec: Recuerdo, enc: boolean): number {
+    const yo = this.c, p = yo.p;
+    if (Math.hypot(rec.x - p.pos.x, rec.z - p.pos.z) < 7 && !enc) return -1;
+    if (this.per.riesgo > 0.7 && p.vida + p.escudo > 120) return -1;
     const ci = this.curaUtil();
-    if (ci < 0) return false;
+    if (ci < 0) return -1;
     const cu = yo.inv.casillas[ci], tc = cu?.tipo === "cura" ? CURAS[cu.cura].tiempo : 99;
-    if (!(tc <= 2.2 || (enc && tc <= 5.5) || (enc && perdido > 3))) return false;
+    return tc <= 2.2 || (enc && tc <= 5.5) || (enc && ctx.tiempo - rec.t > 3) ? ci : -1;
+  }
+
+  /** Se cura en plena pelea (sin moverse, agachado): false si ya no tiene nada que le sirva. */
+  private curaEnPausa(a: AccionBot, enc: boolean): boolean {
+    const yo = this.c, o = this.objetivo!;
+    const ci = this.curaUtil();
+    const rec = this.mem.get(o);
+    if (ci < 0 || !rec || (Math.hypot(rec.x - yo.p.pos.x, rec.z - yo.p.pos.z) < 5 && !enc)) return false;
     a.casilla = ci;
     a.disparar = yo.inv.curando > 0 ? true : !this.pulsoPrevio;
     this.pulsoPrevio = a.disparar;
@@ -1870,7 +2010,7 @@ export class CerebroBot {
     if (mr && !ctx.obra.piezas.has(mr.id)) {
       // rota: a por su hueco (con la pieza propia, que luego se edita para disparar)
       const c = cajaHueco(mr.h), cx = (c[0] + c[3]) / 2, cz = (c[2] + c[5]) / 2;
-      if (!ctx.obra.ocupado(mr.h) && Math.hypot(cx - yo.p.pos.x, cz - yo.p.pos.z) < 7 && yo.materiales >= COSTE && this.az.prob(0.3 + s.build / 150)) {
+      if (!ctx.obra.ocupado(mr.h) && Math.hypot(cx - yo.p.pos.x, cz - yo.p.pos.z) < 7 && yo.materiales >= COSTE && (s.build >= 70 || this.az.prob(0.3 + s.build / 150))) {
         a.hueco = mr.h; a.disparar = false;
         this.tConstruir = lerpStat(OBRA_BOT.intervalo, s.build);
         this.estado = "tomando la pared";
@@ -1914,7 +2054,7 @@ export class CerebroBot {
     if (this.tPeek > 0 || s.edit < 25 || visible || d > 45 || ctx.tiempo - tVisto > 4) return;
     const pz = ctx.obra.piezaEn(muroHacia(p.pos.x, p.pos.y, p.pos.z, tx - p.pos.x, tz - p.pos.z));
     if (!pz || pz.progreso < 1 || !this.nuestra(ctx, pz) || pz.edicion !== 0) return;
-    const mal = this.az.prob(ERRORES.edicion * (100 - s.edit) / 100);
+    const mal = this.az.prob(ERRORES.edicion * lerpStat([0.9, 0.03], s.edit));
     const lenta = mal && this.az.prob(0.5);
     this.peek = { id: pz.id, fase: "editando", t: lerpStat(OBRA_BOT.tiempoEdicion, s.edit) * (lenta ? 2.2 : 1), desde: ctx.tiempo, mal: mal && !lenta };
   }
