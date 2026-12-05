@@ -9,8 +9,13 @@ export interface ObjetoSuelo { id: number; x: number; y: number; z: number; obj:
 export interface Cofre { id: number; x: number; y: number; z: number; yaw: number; abierto: boolean; }
 
 export const BOTIN = {
-  cofresPorSpot: [4, 7] as [number, number],      // pequeño / grande
-  sueloPorSpot: [5, 9] as [number, number],
+  cofresPorSpot: [11, 20] as [number, number],    // pequeño / grande (dentro de los edificios)
+  sueloPorSpot: [16, 30] as [number, number],
+  /** Fuera de los spots: cofres al aire libre y objetos sueltos repartidos por la isla. */
+  cofresCampo: 26,
+  sueloCampo: 110,
+  /** Separación mínima entre cofres (m). */
+  separacionCofres: 4,
   radioRecoger: 2.2,
   radioCofre: 2.4,
 };
@@ -27,6 +32,15 @@ export function armaAlAzar(az: Azar, prob: number[]): Objeto {
   const arma: IdArma = az.prob(0.5) ? "escopeta" : "fusil";
   const r = rareza(az, prob);
   return { tipo: "arma", arma, rareza: r, balas: ARMAS[arma].cargador[r] };
+}
+
+/** Objeto suelto: arma (con su munición al lado), curación, munición o materiales. */
+function objetoSuelo(az: Azar): Objeto {
+  const r = az.sig();
+  if (r < 0.36) return armaAlAzar(az, PROB_RAREZA_SUELO);
+  if (r < 0.62) return curaAlAzar(az);
+  if (r < 0.82) { const m = az.prob(0.5) ? "cartuchos" as const : "mediana" as const; return { tipo: "municion", municion: m, cantidad: MUNICIONES[m].caja }; }
+  return { tipo: "material", material: az.elegir<IdMaterial>(["madera", "madera", "piedra", "metal"]), cantidad: 30 };
 }
 
 function curaAlAzar(az: Azar): Objeto {
@@ -46,24 +60,48 @@ export class Botin {
 
   constructor(private col: MundoColision, spots: Spot[], semilla: number) {
     const az = new Azar(semilla);
+    const ponerCofre = (p: { x: number; y: number; z: number }) =>
+      this.cofres.push({ id: siguienteId++, ...p, yaw: Math.round(az.rango(0, 4)) * Math.PI / 2, abierto: false });
+    const ponerSuelo = (p: { x: number; y: number; z: number }) => {
+      const o = objetoSuelo(az);
+      this.soltar(o, p.x, p.y, p.z);
+      const m = municionDe(o);
+      if (m) this.soltar(m, p.x + 0.6, p.y, p.z + 0.3);
+    };
     for (const s of spots) {
       const nCofres = s.grande ? BOTIN.cofresPorSpot[1] : BOTIN.cofresPorSpot[0];
       const nSuelo = s.grande ? BOTIN.sueloPorSpot[1] : BOTIN.sueloPorSpot[0];
       for (let k = 0; k < nCofres; k++) {
-        const p = this.buscarSitio(az, s, true);
-        if (p) this.cofres.push({ id: siguienteId++, ...p, yaw: Math.round(az.rango(0, 4)) * Math.PI / 2, abierto: false });
+        // casi todos dentro de los edificios; alguno fuera, entre las casas
+        const p = this.buscarSitio(az, s, k < nCofres * 0.8) ?? this.buscarSitio(az, s, false);
+        if (p) ponerCofre(p);
       }
       for (let k = 0; k < nSuelo; k++) {
-        const p = this.buscarSitio(az, s, false);
-        if (!p) continue;
-        const o = az.prob(0.45) ? armaAlAzar(az, PROB_RAREZA_SUELO) : az.prob(0.5) ? curaAlAzar(az) :
-          { tipo: "municion" as const, municion: az.prob(0.5) ? "cartuchos" as const : "mediana" as const, cantidad: 0 };
-        if (o.tipo === "municion") o.cantidad = MUNICIONES[o.municion].caja;
-        this.soltar(o, p.x, p.y, p.z);
-        const m = municionDe(o);
-        if (m) this.soltar(m, p.x + 0.6, p.y, p.z + 0.3);
+        const p = this.buscarSitio(az, s, az.prob(0.45));
+        if (p) ponerSuelo(p);
       }
     }
+    // fuera de los spots: por toda la isla (más cerca de las carreteras y del centro)
+    for (let k = 0; k < BOTIN.cofresCampo; k++) { const p = this.sitioCampo(az, spots); if (p) ponerCofre(p); }
+    for (let k = 0; k < BOTIN.sueloCampo; k++) { const p = this.sitioCampo(az, spots); if (p) ponerSuelo(p); }
+  }
+
+  /** Punto libre y llano al aire libre, fuera de los spots, en tierra firme. */
+  private sitioCampo(az: Azar, spots: Spot[]): { x: number; y: number; z: number } | null {
+    const t = this.col.terreno, n = t.n;
+    for (let intento = 0; intento < 40; intento++) {
+      const x = az.rango(20, n - 20), z = az.rango(20, n - 20);
+      if (spots.some((s) => Math.max(Math.abs(x - s.x), Math.abs(z - s.z)) < s.mitad + 4)) continue;
+      const base = t.altura(x, z);
+      if (base < t.nivelAgua(x, z) + 0.3 || t.pendiente(x, z) > 0.45) continue;
+      const y = this.col.superficie(x, z, base + 1.5);
+      if (Math.abs(y - base) > 0.3 || this.col.techo(x, z, y + 0.05) < y + 2.2) continue;
+      const q = { x, z };
+      if (this.col.resolverHorizontal(q, 0.7, y, y + 1.8, 0.3)) continue;
+      if (this.cofres.some((c) => Math.hypot(c.x - x, c.z - z) < BOTIN.separacionCofres * 2)) continue;
+      return { x, y, z };
+    }
+    return null;
   }
 
   /** Punto libre en el suelo de un spot. Los cofres van bajo techo (dentro de edificios) en cualquier planta. */
@@ -81,6 +119,7 @@ export class Botin {
       const q = { x, z };
       if (this.col.resolverHorizontal(q, 0.7, y, y + 1.8, 0.3)) continue;
       if (Math.abs(this.col.suelo(x, z, y + 0.3, 0.7) - y) > 0.25) continue;
+      if (this.cofres.some((c) => Math.hypot(c.x - x, (c.y - y) * 2, c.z - z) < BOTIN.separacionCofres)) continue;
       return { x, y, z };
     }
     return null;

@@ -64,10 +64,10 @@ export const JUGADOR_SIMULADO: DatosBot = { nombre: "Tú", stats: s(68, 68, 64, 
 
 /** Percepción: solo saben lo que ven u oyen. */
 export const PERCEPCION = {
-  distanciaVista: 120,     // m
+  distanciaVista: 150,     // m
   campoVista: 2.6,         // rad (≈ 150°): fuera de ese cono no ven salvo muy cerca
   cerca: 7,                // m: a esta distancia se nota a alguien aunque esté detrás
-  periodo: 0.2,            // s entre comprobaciones de vista
+  periodo: [0.3, 0.1] as [number, number], // s entre comprobaciones de vista (decisiones)
   memoria: 5,              // s que recuerdan dónde vieron u oyeron a alguien
   // radios de oído (m)
   disparo: 90,
@@ -83,8 +83,14 @@ export const COMBATE = {
   giro: [3.5, 11] as [number, number],                 // rad/s al apuntar (aim)
   error: [0.075, 0.014] as [number, number],           // rad de error de apuntado (aim)
   fallo: [0.25, 0.03] as [number, number],             // probabilidad de un error grande cada vez que corrige (consistencia)
-  distEscopeta: 11,
-  distPelea: 45,                                       // m: más lejos no busca pelea (salvo si le disparan)                                    // m: más cerca, saca la escopeta
+  distEscopeta: 11,                                    // m: más cerca, saca la escopeta
+  distPelea: 45,                                       // m: más lejos no busca pelea (salvo si le disparan)
+  alcanceFusil: 95,                                    // m: a un rival a la vista más cerca que esto se le dispara con fusil
+  alcanceEscopeta: 16,                                 // m: lo mismo con escopeta
+  tiroSuelto: 38,                                      // m: más lejos, el fusil va a tiros sueltos (el primero va recto)
+  rafaga: [2, 6] as [number, number],                  // balas por ráfaga a media distancia (aim)
+  pausaRafaga: [0.45, 0.28] as [number, number],       // s entre ráfagas (aim)
+  cambioArma: 55,                                      // aim a partir del cual tras el escopetazo saca el fusil
   construirCada: [1.4, 0.3] as [number, number],       // s entre piezas al defenderse (build)
   pensar: [0.35, 0.12] as [number, number],            // s entre decisiones (decisiones)
 };

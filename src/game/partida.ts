@@ -251,7 +251,7 @@ export class Partida {
     this.modo = "armas";
     this.roturas.restaurar();
     restaurarNaturales();
-    if (this.vistaBotin) this.esc.escena.remove(this.vistaBotin.grupo);
+    if (this.vistaBotin) { this.esc.escena.remove(this.vistaBotin.grupo); this.vistaBotin.liberar(); }
     this.vistaBotin = new VistaBotin(this.sim.botin);
     this.esc.escena.add(this.vistaBotin.grupo);
     this.hud.anuncio(`${TORNEOS[this.torneo].nombre} · partida ${this.clasif.jugadas + 1} de ${this.clasif.total}<small>${this.duos ? "Dúos" : "Solos"} · ${this.coach ? "modo coach: entrenas a " + this.yo.nombre : "modo jugador"}</small>`, 5);

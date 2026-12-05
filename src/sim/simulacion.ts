@@ -283,7 +283,7 @@ export class Simulacion {
       if (pz && this.competidores[pz.dueno]?.aliado(c) && pz.edicion !== acc.editar.e && !this.obra.editar(pz.id, acc.editar.e)) this.ruido(c, PERCEPCION.pico);
     }
     if (acc.usarVan) this.usandoVan.add(c);
-    const r = c.inv.paso(DT, { disparar: acc.disparar && !acc.construir && !acc.hueco, recargar: acc.recargar, moviendo: p.velocidadHorizontal > 1 || !p.enSuelo }, p);
+    const r = c.inv.paso(DT, { disparar: acc.disparar && !acc.construir && !acc.hueco, recargar: acc.recargar, apuntar: acc.apuntar, moviendo: p.velocidadHorizontal > 1 || !p.enSuelo }, p);
     const ojo = { x: p.pos.x, y: p.pos.y + p.alturaOjos, z: p.pos.z }, dir = dirDe(p.yaw, p.pitch);
     if (r === "pico") { this.golpe(c, ojo, dir, PICO.alcance + 0.5); this.ev.golpePico?.(c); }
     else if (r) this.dispararDesde(c, ojo, dir, r);
