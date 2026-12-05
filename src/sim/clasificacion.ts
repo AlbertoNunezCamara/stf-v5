@@ -1,7 +1,8 @@
 // Torneo de varias partidas (sección 3): resultados de cada partida y clasificación por equipos con los puntos
 // acumulados. Sin gráficos (lo usa también la simulación rápida).
 
-import { IdTorneo, PUNTOS, puntosPuesto } from "../data/torneo";
+import { IdTorneo, PUNTOS } from "../data/torneo";
+import type { TablaPuntos } from "../data/config";
 
 export interface FilaJugador {
   nombre: string;
@@ -42,7 +43,12 @@ export const PARTIDAS_TORNEO = 6;
 export class Clasificacion {
   partidas: ResultadoPartida[] = [];
 
-  constructor(readonly torneo: IdTorneo, readonly duos: boolean, readonly total = PARTIDAS_TORNEO) {}
+  /** Tabla de puntos del torneo (la que había al empezarlo). */
+  readonly puntos: TablaPuntos;
+
+  constructor(readonly torneo: IdTorneo, readonly duos: boolean, readonly total = PARTIDAS_TORNEO, puntos?: TablaPuntos) {
+    this.puntos = JSON.parse(JSON.stringify(puntos ?? PUNTOS));
+  }
 
   get jugadas() { return this.partidas.length; }
   get terminado() { return this.partidas.length >= this.total; }
@@ -53,13 +59,14 @@ export class Clasificacion {
   }
 
   /** Puntos de cada equipo en una partida: puesto (una vez por equipo) más 2 por eliminación. */
-  static puntosPartida(r: ResultadoPartida): Map<string, { pts: number; kills: number; puesto: number }> {
+  puntosPartida(r: ResultadoPartida): Map<string, { pts: number; kills: number; puesto: number }> {
     const m = new Map<string, { pts: number; kills: number; puesto: number }>();
+    const tabla = r.duos ? this.puntos.duos : this.puntos.solos;
     for (const j of r.jugadores) {
       const n = Clasificacion.nombreEquipo(r, j.equipo);
-      const e = m.get(n) ?? { pts: puntosPuesto(r.duos, j.puesto), kills: 0, puesto: j.puesto };
+      const e = m.get(n) ?? { pts: tabla[j.puesto - 1] ?? 0, kills: 0, puesto: j.puesto };
       e.kills += j.kills;
-      e.pts += j.kills * PUNTOS.eliminacion;
+      e.pts += j.kills * this.puntos.eliminacion;
       m.set(n, e);
     }
     return m;
@@ -71,7 +78,7 @@ export class Clasificacion {
   tabla(): FilaEquipo[] {
     const m = new Map<string, FilaEquipo>();
     this.partidas.forEach((r, i) => {
-      for (const [n, e] of Clasificacion.puntosPartida(r)) {
+      for (const [n, e] of this.puntosPartida(r)) {
         const f = m.get(n) ?? { equipo: n, pts: 0, kills: 0, victorias: 0, mejor: 99, porPartida: [] };
         f.pts += e.pts; f.kills += e.kills;
         if (e.puesto === 1) f.victorias++;
@@ -86,12 +93,12 @@ export class Clasificacion {
   /** Puntos acumulados de un equipo. */
   puntosDe(equipo: string): number { return this.tabla().find((f) => f.equipo === equipo)?.pts ?? 0; }
 
-  aJson() { return { torneo: this.torneo, duos: this.duos, total: this.total, partidas: this.partidas }; }
+  aJson() { return { torneo: this.torneo, duos: this.duos, total: this.total, puntos: this.puntos, partidas: this.partidas }; }
 
   static desdeJson(j: unknown): Clasificacion | null {
-    const o = j as { torneo: IdTorneo; duos: boolean; total: number; partidas: ResultadoPartida[] } | null;
+    const o = j as { torneo: IdTorneo; duos: boolean; total: number; puntos?: TablaPuntos; partidas: ResultadoPartida[] } | null;
     if (!o || !Array.isArray(o.partidas) || typeof o.duos !== "boolean") return null;
-    const c = new Clasificacion(o.torneo, o.duos, o.total || PARTIDAS_TORNEO);
+    const c = new Clasificacion(o.torneo, o.duos, o.total || PARTIDAS_TORNEO, o.puntos);
     c.partidas = o.partidas;
     return c;
   }

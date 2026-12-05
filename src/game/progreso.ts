@@ -54,3 +54,6 @@ export function copiaProgreso(): Progreso { return JSON.parse(JSON.stringify(dat
 
 /** Sustituye el progreso en memoria (en el Worker, con la copia que le manda la página). */
 export function fijarProgreso(p: Progreso) { datos.conocimiento = p.conocimiento; datos.compenetracion = p.compenetracion; }
+
+/** Borra el conocimiento de spots y la compenetración (vuelven a sus valores iniciales). */
+export function borrarProgreso() { datos.conocimiento = {}; datos.compenetracion = {}; guardar(); }

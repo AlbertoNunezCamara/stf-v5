@@ -212,3 +212,39 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #0d1720; f
   .pts { bottom: 104px; left: auto; right: 24px; transform: none; }
   .recursos { bottom: 150px; }
 }
+/* Hito 7: menú del prototipo */
+.boton-menu { top: calc(40% - 48px); }
+.menu { position: absolute; inset: 0; pointer-events: auto; background: radial-gradient(ellipse at center, #0d1626e6, #05080ff5); z-index: 15; display: flex; align-items: center; justify-content: center; }
+.menu-caja { width: min(1080px, 96vw); max-height: 94vh; display: flex; flex-direction: column; background: #0c121eee; border: 1px solid #ffffff22; border-radius: 16px; padding: 18px 24px; box-shadow: 0 20px 60px #000c; font-size: 14px; }
+.menu-cab { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 12px; }
+.menu-cab h1 { margin: 0; font-size: 34px; letter-spacing: 3px; }
+.menu .sub { opacity: .75; font-size: 12px; }
+.menu-pestanas { display: flex; gap: 6px; }
+.menu-cuerpo { overflow: auto; flex: 1; padding-right: 4px; }
+.menu-grupo { margin-bottom: 12px; }
+.menu-opciones { display: flex; gap: 8px; flex-wrap: wrap; }
+.menu-opcion { flex: 1; min-width: 180px; text-align: left; background: #ffffff10; color: #fff; border: 1px solid #ffffff2a; border-radius: 10px; padding: 10px 14px; font: inherit; cursor: pointer; }
+.menu-opcion b { display: block; font-size: 16px; }
+.menu-opcion span { font-size: 12px; opacity: .8; }
+.menu-opcion:hover { background: #ffffff20; }
+.menu-opcion.activo { background: #2a7fd4; border-color: #8fd0ff; }
+.menu-filas { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: center; margin-top: 8px; }
+.menu input, .menu select { background: #ffffff12; color: #fff; border: 1px solid #ffffff33; border-radius: 5px; padding: 4px 6px; font: inherit; font-size: 13px; }
+.menu select option { background: #1a2333; }
+.menu-filas input[type=number] { width: 56px; }
+.menu-tabla { border-collapse: collapse; width: 100%; margin-top: 8px; font-size: 13px; }
+.menu-tabla th { text-align: left; font-size: 12px; opacity: .8; padding: 3px 4px; }
+.menu-tabla td { padding: 2px 4px; border-bottom: 1px solid #ffffff10; }
+.menu-tabla input[type=number] { width: 52px; }
+.menu-tabla input[type=text] { width: 120px; }
+.menu-tabla tr.par td { background: #ffffff08; }
+.menu-tabla tr.elegido td { background: #2a7fd433; }
+.menu-tabla .nivel { font-weight: 700; text-align: center; }
+.menu-tabla .color { display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 1px solid #0008; }
+.menu-puntos { display: flex; gap: 32px; align-items: flex-start; }
+.menu-puntos .menu-tabla { width: auto; }
+.menu-aviso { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; font-size: 13px; opacity: .9; }
+.menu-aviso .cambios { color: #ffd84a; }
+.menu-pie { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.menu-pie .boton-listo { margin-top: 0; }
+.boton-orden.peligro { border-color: #ff6a6a88; color: #ffb0b0; }

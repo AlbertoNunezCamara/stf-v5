@@ -37,6 +37,7 @@ export class Hud {
   private golpes: HTMLDivElement;
 
   private botonControles: HTMLButtonElement;
+  private botonMenu: HTMLButtonElement;
   private indic: HTMLDivElement;
   private feed: HTMLDivElement;
   private equipo: HTMLDivElement;
@@ -72,6 +73,10 @@ export class Hud {
     this.botonControles.className = "boton-controles";
     this.botonControles.textContent = "⚙ Controles";
     raiz.appendChild(this.botonControles);
+    this.botonMenu = document.createElement("button");
+    this.botonMenu.className = "boton-controles boton-menu";
+    this.botonMenu.textContent = "☰ Menú";
+    raiz.appendChild(this.botonMenu);
   }
 
   /** Teclas que se recuerdan con el juego en pausa (la lista completa está en el panel de controles). */
@@ -92,6 +97,7 @@ export class Hud {
 
   /** Qué hace el botón "⚙ Controles". */
   alPulsarControles(f: () => void) { this.botonControles.onclick = (ev) => { ev.stopPropagation(); f(); }; }
+  alPulsarMenu(f: () => void) { this.botonMenu.onclick = (ev) => { ev.stopPropagation(); f(); }; }
 
   /** Mensaje de ayuda contextual en la parte baja de la pantalla ("" lo oculta). */
   indicacion(html: string) {
@@ -164,13 +170,14 @@ export class Hud {
     this.aviso.style.display = bloqueado ? "none" : "";
     const t = this.teclas;
     const html = this.coach
-      ? `Haz clic para girar la cámara con el ratón<small><b>${t("ordenes")}</b> órdenes · <b>${t("vistaCoach")}</b> cámara · <b>${t("jugadorAnterior")} ${t("jugadorSiguiente")}</b> jugador · <b>${t("velocidad")}</b> velocidad · <b>${t("clasificacion")}</b> clasificación · <b>${t("coach")}</b> modo jugador · <b>${t("controles")}</b> todos los controles</small>`
-      : `Haz clic para jugar<small><b>${t("clasificacion")}</b> clasificación · <b>${t("minimapa")}</b> mapa · <b>${t("reiniciar")}</b> siguiente partida · <b>${t("coach")}</b> modo coach · <b>${t("controles")}</b> todos los controles</small>`;
+      ? `Haz clic para girar la cámara con el ratón<small><b>${t("ordenes")}</b> órdenes · <b>${t("vistaCoach")}</b> cámara · <b>${t("jugadorAnterior")} ${t("jugadorSiguiente")}</b> jugador · <b>${t("velocidad")}</b> velocidad · <b>${t("clasificacion")}</b> clasificación · <b>${t("menu")}</b> menú · <b>${t("controles")}</b> todos los controles</small>`
+      : `Haz clic para jugar<small><b>${t("menu")}</b> menú · <b>${t("clasificacion")}</b> clasificación · <b>${t("minimapa")}</b> mapa · <b>${t("reiniciar")}</b> siguiente partida · <b>${t("coach")}</b> modo coach · <b>${t("controles")}</b> todos los controles</small>`;
     if (this.aviso.innerHTML !== html) this.aviso.innerHTML = html;
     this.tAnuncio -= dt;
     this.anuncioDiv.style.opacity = this.tAnuncio > 0 ? "1" : "0";
 
     this.botonControles.style.display = bloqueado ? "none" : "";   // los controles se ven solo con el juego en pausa
+    this.botonMenu.style.display = bloqueado ? "none" : "";
     this.mira.style.display = "none";   // la mira la dibuja el HUD del inventario según el objeto
 
     // zona: spot más cercano dentro de su radio

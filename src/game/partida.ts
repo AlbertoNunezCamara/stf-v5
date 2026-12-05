@@ -31,15 +31,18 @@ import { Sonidos } from "../hud/sonido";
 import { PICO, nombreObjeto, IdMaterial, MATERIALES, rutaImagen, ARMAS } from "../data/objetos";
 import { Competidor } from "../sim/competidor";
 import { TORNEOS, IdTorneo, PUNTOS, puntosPuesto } from "../data/torneo";
-import { BOTS, PERCEPCION, REBOOT, JUGADOR_COACH, JUGADOR_SIMULADO, PERSONALIDADES } from "../data/bots";
+import { PERCEPCION, REBOOT, JUGADOR_SIMULADO, PERSONALIDADES } from "../data/bots";
+import { Config, cargarConfig, guardarConfig, validarConfig, aplicarPuntos, plantilla } from "../data/config";
+import { Menu } from "../menu/menu";
+import { borrarProgreso } from "./progreso";
 import { margenSurge } from "../sim/surge";
 import { Reboot } from "../sim/reboot";
 import { VistaReboot } from "../render/reboot";
 import { apuntarPartida } from "./progreso";
-import { Simulacion, SonidoSim } from "../sim/simulacion";
+import { Simulacion, SonidoSim, OpcionesSim } from "../sim/simulacion";
 import { Clasificacion, ResultadoPartida } from "../sim/clasificacion";
 import { Ordenes, ClaveOrden, ordenesBase, probObedecer, CLAVES_ORDEN } from "../sim/ordenes";
-import { apuntarEstadisticas, estadisticas } from "./estadisticas";
+import { apuntarEstadisticas, estadisticas, borrarEstadisticas } from "./estadisticas";
 import { Minimapa, fondoMapa, MarcasMapa } from "../hud/minimapa";
 import { BarraCoach, PanelOrdenes, PanelClasificacion } from "../hud/coachHud";
 import { SimRapida, Avance } from "./simRapida";
@@ -70,12 +73,17 @@ export class Partida {
   /** Modelo y paracaídas de cada competidor (por id). */
   private vistas: { modelo: ModeloJugador; paracaidas: THREE.Object3D }[] = [];
   private vistaReboot: VistaReboot;
-  /** Formato: solos o dúos (F2 cambia y empieza otro torneo). */
-  private duos = false;
-  /** Tipo de torneo (F4 cambia y empieza otro): decide cuánto arriesgan los bots. */
-  private torneo: IdTorneo = "clasificatoria";
-  /** Modo coach (F6): tu jugador es un bot al que das órdenes y miras con cámaras de espectador. */
-  private coach = false;
+  /** Configuración en uso (la del menú): modo, formato, torneo, jugadores y puntos. */
+  private config: Config;
+  /** Formato: solos o dúos. */
+  private get duos() { return this.config.duos; }
+  /** Tipo de torneo: decide cuánto arriesgan los bots. */
+  private get torneo(): IdTorneo { return this.config.torneo; }
+  /** Modo coach: tu jugador es un bot al que das órdenes y miras con cámaras de espectador. */
+  private get coach() { return this.config.modo === "coach"; }
+  private menu!: Menu;
+  /** Con el menú abierto la partida se para. */
+  private pausada = false;
   private clasif: Clasificacion;
   private ultimoResultado: ResultadoPartida | null = null;
   private ordenes: Ordenes = ordenesBase();
@@ -130,17 +138,20 @@ export class Partida {
 
   constructor(private mundo: Mundo, private esc: Escena, private agua: Agua, private entrada: Entrada, private hud: Hud,
     mallas: { piezas: MallasPiezas; modelos: MallasModelos }) {
-    // torneo guardado (se sigue donde se dejó) y órdenes del coach
+    // configuración del menú, torneo guardado (se sigue donde se dejó si es de esta configuración) y órdenes del coach
+    this.config = cargarConfig();
+    aplicarPuntos(this.config.puntos);
     let guardado: Clasificacion | null = null;
     try {
       const j = JSON.parse(localStorage.getItem(CLAVE_TORNEO) ?? "null");
       guardado = Clasificacion.desdeJson(j);
-      if (guardado && TORNEOS[guardado.torneo]) { this.torneo = guardado.torneo; this.duos = guardado.duos; this.coach = !!j.coach; } else guardado = null;
+      const c = this.config;
+      if (!guardado || guardado.torneo !== c.torneo || guardado.duos !== c.duos || !!j.coach !== this.coach || guardado.total !== c.partidas) guardado = null;
       const o = JSON.parse(localStorage.getItem(CLAVE_ORDENES) ?? "null");
       if (o) this.ordenes = { ...ordenesBase(), ...o };
     } catch { /* sin guardado */ }
-    this.clasif = guardado ?? new Clasificacion(this.torneo, this.duos);
-    this.sim = new Simulacion(mundo, { cero: this.coach ? JUGADOR_COACH : null, duos: this.duos, torneo: this.torneo });
+    this.clasif = guardado ?? new Clasificacion(this.torneo, this.duos, this.config.partidas);
+    this.sim = new Simulacion(mundo, this.opcionesSim(false));
     this.conectarEventos();
     this.vistaReboot = new VistaReboot(this.sim.reboot);
     esc.escena.add(this.vistaReboot.grupo);
@@ -177,14 +188,17 @@ export class Partida {
 
     const j = mundo.datos.json;
     this.destinos = j.spots.map((s) => ({ nombre: s.nombre, x: s.x, z: s.z }));
-    // modelos: el 0 es el tuyo (o el de tu jugador en el modo coach); el resto, los bots con sus colores
-    for (let i = 0; i < 20; i++) {
-      const b = BOTS[i - 1];
-      const modelo = b ? new ModeloJugador({ piel: [0xd9a77e, 0xb5835a, 0x8d5a3b, 0xf0c8a0][(i - 1) % 4], camiseta: b.camiseta, pantalon: b.pantalon, botas: 0x231f1c, pelo: b.pelo }) : new ModeloJugador();
-      const paracaidas = crearParacaidas();
-      esc.escena.add(modelo.raiz, paracaidas);
-      this.vistas.push({ modelo, paracaidas });
-    }
+    this.rehacerVistas();
+    // menú del prototipo (se abre al arrancar y con su tecla)
+    this.menu = new Menu(raiz, () => this.config, {
+      empezar: (c) => { this.aplicarConfig(c); this.cerrarMenu(); },
+      continuar: () => this.cerrarMenu(),
+      controles: () => this.panelControles.abrir(),
+      estadoTorneo: () => this.clasif.jugadas > 0 || this.sim.tiempo > 1
+        ? `${this.clasif.terminado ? "Torneo terminado" : "Torneo en curso"}: ${TORNEOS[this.torneo].nombre} · ${this.duos ? "dúos" : "solos"} · ${this.coach ? "coach" : "jugador"} · ${this.clasif.jugadas} de ${this.clasif.total} partidas jugadas` : "",
+      borrar: (que) => this.borrarDatos(que),
+    });
+    hud.alPulsarMenu(() => this.abrirMenu());
     const inicio = this.destinos[1] ?? { x: 300, z: 300 };
     this.soltarEn(inicio.x + 4, inicio.z + 4);
     this.camTP.yaw = Math.PI * 0.75;
@@ -193,7 +207,7 @@ export class Partida {
     this.anillo = new AnilloZona((x, z) => Math.max(ter.altura(x, z), ter.nivelAgua(x, z), 0));
     esc.escena.add(this.muro.malla, this.anillo.malla, this.dirigible, this.vistaProy.malla,
       this.vistaObra.grupo, this.fantasma.malla, this.rejilla.grupo);
-    this.nuevaPartida();
+    this.nuevaPartida(true);
   }
 
   /** Lo que pasa en la simulación y se ve u oye aquí. */
@@ -221,9 +235,9 @@ export class Partida {
 
   // ------------------------------------------------------------------ partidas y torneo
 
-  /** Siguiente partida del torneo (si el torneo ya ha terminado, empieza otro). */
-  private nuevaPartida() {
-    if (this.clasif.terminado) this.nuevoTorneo(false);
+  /** Siguiente partida del torneo (si el torneo ya ha terminado, empieza otro; al arrancar se conserva para verlo). */
+  private nuevaPartida(arranque = false) {
+    if (this.clasif.terminado && !arranque) this.nuevoTorneo(false);
     const semilla = (Math.random() * 1e9) | 0;
     this.sim.nuevaPartida(semilla);
     this.ultimoResultado = null;
@@ -243,10 +257,76 @@ export class Partida {
     this.hud.anuncio(`${TORNEOS[this.torneo].nombre} · partida ${this.clasif.jugadas + 1} de ${this.clasif.total}<small>${this.duos ? "Dúos" : "Solos"} · ${this.coach ? "modo coach: entrenas a " + this.yo.nombre : "modo jugador"}</small>`, 5);
   }
 
+  /** Opciones de la simulación según la configuración (simulada: en el modo jugador te sustituye un bot). */
+  private opcionesSim(simulada: boolean): OpcionesSim {
+    const { cero, resto } = plantilla(this.config);
+    if (this.coach) return { cero, resto, duos: this.duos, torneo: this.torneo };
+    if (simulada) return { cero: { ...JUGADOR_SIMULADO, nombre: this.config.nombre }, resto, duos: this.duos, torneo: this.torneo };
+    return { cero: null, humano: this.config.nombre, resto, duos: this.duos, torneo: this.torneo };
+  }
+
+  /** Modelos de los 20 con los colores de cada uno (el 0: tú, o el jugador que entrenas). */
+  private rehacerVistas() {
+    for (const v of this.vistas) this.esc.escena.remove(v.modelo.raiz, v.paracaidas);
+    this.vistas = [];
+    const { cero, resto } = plantilla(this.config);
+    for (let i = 0; i < 20; i++) {
+      const b = i === 0 ? (this.coach ? cero : null) : resto[i - 1];
+      const modelo = b ? new ModeloJugador({ piel: [0xd9a77e, 0xb5835a, 0x8d5a3b, 0xf0c8a0][i % 4], camiseta: b.camiseta, pantalon: b.pantalon, botas: 0x231f1c, pelo: b.pelo }) : new ModeloJugador();
+      const paracaidas = crearParacaidas();
+      this.esc.escena.add(modelo.raiz, paracaidas);
+      this.vistas.push({ modelo, paracaidas });
+    }
+  }
+
+  /** Aplica una configuración (del menú o de los atajos) y empieza un torneo nuevo con ella. */
+  private aplicarConfig(c: Config) {
+    this.config = validarConfig(c);
+    guardarConfig(this.config);
+    aplicarPuntos(this.config.puntos);
+    if (this.editando) this.salirEdicion(false);
+    if (this.hudInv.abierto) this.hudInv.alternarPanel();
+    this.libre = false;
+    this.velocidad = 1;
+    this.sim.configurar(this.opcionesSim(false));
+    this.conectarEventos();
+    this.sim.ponerOrdenes(this.coach ? this.ordenes : null);
+    this.rehacerVistas();
+    this.nuevoTorneo();
+  }
+
+  private abrirMenu() {
+    this.cerrarPaneles(false);
+    this.panelControles.cerrar();
+    this.entrada.capturar(false);
+    this.entrada.pausada = true;
+    this.pausada = true;
+    this.menu.abrir();
+  }
+
+  private cerrarMenu() {
+    this.menu.cerrar();
+    this.entrada.pausada = false;
+    this.pausada = false;
+    this.ultimo = performance.now();
+  }
+
+  /** Lo abre el propio arranque. */
+  mostrarMenu() { this.abrirMenu(); }
+
+  private borrarDatos(que: "estadisticas" | "progreso" | "todo") {
+    if (que === "estadisticas") borrarEstadisticas();
+    else if (que === "progreso") borrarProgreso();
+    else {
+      try { for (const k of Object.keys(localStorage)) if (k.startsWith("stf5_")) localStorage.removeItem(k); } catch { /* nada */ }
+      location.reload();
+    }
+  }
+
   /** Torneo nuevo con el formato, tipo y modo actuales. */
   private nuevoTorneo(empezar = true) {
     if (this.simRapida.enMarcha) this.simRapida.cancelar();
-    this.clasif = new Clasificacion(this.torneo, this.duos);
+    this.clasif = new Clasificacion(this.torneo, this.duos, this.config.partidas);
     this.guardarTorneo();
     if (empezar) this.nuevaPartida();
   }
@@ -279,7 +359,7 @@ export class Partida {
     if (this.clasif.terminado) this.nuevoTorneo(false);
     const n = this.clasif.total - this.clasif.jugadas;
     const clasif = this.clasif;
-    this.simRapida.ejecutar(n, { cero: this.coach ? JUGADOR_COACH : JUGADOR_SIMULADO, duos: this.duos, torneo: this.torneo }, this.coach ? this.ordenes : null,
+    this.simRapida.ejecutar(n, this.opcionesSim(true), this.coach ? this.ordenes : null,
       (r, pr) => {
         if (clasif !== this.clasif) return;
         this.clasif.anadir(r);
@@ -296,15 +376,8 @@ export class Partida {
   // ------------------------------------------------------------------ modo coach
 
   private cambiarModo() {
-    this.coach = !this.coach;
-    if (this.editando) this.salirEdicion(false);
-    if (this.hudInv.abierto) this.hudInv.alternarPanel();
-    this.libre = false;
-    this.velocidad = 1;
-    this.sim.cambiarCero(this.coach ? JUGADOR_COACH : null);
-    this.sim.ponerOrdenes(this.coach ? this.ordenes : null);
-    this.nuevoTorneo();
-    this.hudInv.aviso(this.coach ? `Modo coach: entrenas a ${JUGADOR_COACH.nombre} · ${this.t("ordenes")} órdenes` : "Modo jugador");
+    this.aplicarConfig({ ...this.config, modo: this.coach ? "jugador" : "coach" });
+    this.hudInv.aviso(this.coach ? `Modo coach: entrenas a ${this.yo.nombre} · ${this.t("ordenes")} órdenes` : "Modo jugador");
   }
 
   private cambiarOrden<K extends ClaveOrden>(k: K, v: Ordenes[K]) {
@@ -669,6 +742,14 @@ export class Partida {
     this.tiempo += dt;
     const e = this.entrada, sim = this.sim;
 
+    // con el menú abierto la partida está parada (solo se dibuja)
+    if (this.pausada) {
+      e.raton();
+      this.dibujar(dt, this.acumulado / DT, false, "");
+      e.finFrame();
+      return;
+    }
+    if (e.pulsada("menu")) { this.abrirMenu(); e.finFrame(); return; }
     // teclas de partida (en los dos modos)
     if (e.pulsada("camaraLibre") && !this.coach) {
       this.libre = !this.libre;
@@ -685,15 +766,11 @@ export class Partida {
     if (e.pulsada("reiniciar")) this.nuevaPartida();
     if (e.pulsada("torneo")) {
       const orden = Object.keys(TORNEOS) as IdTorneo[];
-      this.torneo = orden[(orden.indexOf(this.torneo) + 1) % orden.length];
-      this.sim.torneo = this.torneo;
-      this.nuevoTorneo();
+      this.aplicarConfig({ ...this.config, torneo: orden[(orden.indexOf(this.torneo) + 1) % orden.length] });
       this.hudInv.aviso(`${TORNEOS[this.torneo].nombre}: ${TORNEOS[this.torneo].descripcion}`);
     }
     if (e.pulsada("formato")) {
-      this.duos = !this.duos;
-      this.sim.duos = this.duos;
-      this.nuevoTorneo();
+      this.aplicarConfig({ ...this.config, duos: !this.duos });
       this.hudInv.aviso(this.duos ? "Dúos: " + (this.coach ? this.yo.nombre + " va" : "vas") + " con " + this.yo.companero!.nombre : "Solos");
     }
     if (e.pulsada("coach")) this.cambiarModo();

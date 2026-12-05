@@ -18,7 +18,7 @@ import { PICO, IdMaterial, ARMAS } from "../data/objetos";
 import { Competidor, Ruido } from "./competidor";
 import { CerebroBot, ContextoBot, utilParaBot, nivelDe } from "../ai/bot";
 import { TORNEOS, IdTorneo, puntosPuesto, PUNTOS } from "../data/torneo";
-import { BOTS, PERCEPCION, REBOOT, DatosBot } from "../data/bots";
+import { PERCEPCION, REBOOT, DatosBot } from "../data/bots";
 import { Surge, SURGE_DANO } from "./surge";
 import { Reboot, Furgoneta } from "./reboot";
 import { conocimientoDe, compenetracionDe } from "../game/progreso";
@@ -45,6 +45,10 @@ export interface EventosSim {
 export interface OpcionesSim {
   /** Quién es el competidor 0: null = el humano lo maneja; si no, un bot (el jugador del coach). */
   cero: DatosBot | null;
+  /** Nombre del humano (si cero es null). */
+  humano?: string;
+  /** Los otros 19, en orden (en dúos el primero va con el 0, y luego por parejas). */
+  resto: DatosBot[];
   duos: boolean;
   torneo: IdTorneo;
 }
@@ -78,6 +82,8 @@ export class Simulacion {
   duos: boolean;
   torneo: IdTorneo;
   private cero: DatosBot | null;
+  private humano = "Tú";
+  private resto: DatosBot[] = [];
   private az = new Azar(12345);
   private azOrden = new Azar(777);
   private tPasos = 0;
@@ -88,12 +94,22 @@ export class Simulacion {
     this.destruccion = new Destruccion(mundo.piezas, mundo.colision);
     this.reboot = new Reboot(mundo.colision, mundo.datos.json.spots);
     this.obra = new Construccion(mundo.colision);
+    this.cero = op.cero;
     this.duos = op.duos;
     this.torneo = op.torneo;
+    this.configurar(op);
+  }
+
+  /** Pone la plantilla (quién es el 0 y los demás), el formato y el torneo. Hace falta una partida nueva después. */
+  configurar(op: OpcionesSim) {
     this.cero = op.cero;
-    const ini = mundo.datos.json.spots[1] ?? { x: 300, z: 300 };
-    this.competidores.push(this.crearCero(ini.x, ini.z));
-    BOTS.forEach((b, i) => {
+    this.humano = op.humano ?? "Tú";
+    this.resto = op.resto;
+    this.duos = op.duos;
+    this.torneo = op.torneo;
+    const ini = this.mundo.datos.json.spots[1] ?? { x: 300, z: 300 };
+    this.competidores = [this.crearCero(ini.x, ini.z)];
+    this.resto.slice(0, 19).forEach((b, i) => {
       const c = new Competidor(i + 1, b.nombre, new Personaje(ini.x, 0, ini.z), b.stats, b.personalidad);
       c.disciplina = b.disciplina;
       this.competidores.push(c);
@@ -107,7 +123,7 @@ export class Simulacion {
 
   private crearCero(x: number, z: number): Competidor {
     const d = this.cero;
-    const c = d ? new Competidor(0, d.nombre, new Personaje(x, 0, z), d.stats, d.personalidad) : new Competidor(0, "Tú", new Personaje(x, 0, z), null);
+    const c = d ? new Competidor(0, d.nombre, new Personaje(x, 0, z), d.stats, d.personalidad) : new Competidor(0, this.humano, new Personaje(x, 0, z), null);
     if (d) c.disciplina = d.disciplina;
     return c;
   }
@@ -118,13 +134,6 @@ export class Simulacion {
     for (const c of this.competidores) this.porPersonaje.set(c.p, c);
   }
 
-  /** Cambia quién es el competidor 0 (humano o jugador del coach). Hace falta una partida nueva después. */
-  cambiarCero(d: DatosBot | null) {
-    this.cero = d;
-    const viejo = this.competidores[0];
-    this.competidores[0] = this.crearCero(viejo.p.pos.x, viejo.p.pos.z);
-    this.rehacerBots();
-  }
 
   /** Partida nueva con esa semilla: dirigible, tormenta, botín, edificios enteros y equipos. */
   nuevaPartida(semilla: number) {

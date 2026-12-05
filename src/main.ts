@@ -50,6 +50,7 @@ async function arrancar() {
   esc.renderer.compile(esc.escena, esc.camara);
   if (import.meta.env.DEV) (window as unknown as { __partida: unknown }).__partida = partida;
   partida.iniciar();
+  partida.mostrarMenu();
   const carga = document.getElementById("carga")!;
   carga.style.opacity = "0";
   setTimeout(() => carga.remove(), 500);

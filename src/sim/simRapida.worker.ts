@@ -6,9 +6,10 @@ import { construirMundo, Mundo } from "../world/mundo";
 import { Simulacion, OpcionesSim } from "./simulacion";
 import { fijarProgreso, Progreso } from "../game/progreso";
 import { Ordenes } from "./ordenes";
+import { aplicarPuntos, TablaPuntos } from "../data/config";
 
 export type MensajeAlWorker =
-  | { tipo: "iniciar"; opciones: OpcionesSim; ordenes: Ordenes | null; progreso: Progreso }
+  | { tipo: "iniciar"; opciones: OpcionesSim; ordenes: Ordenes | null; progreso: Progreso; puntos: TablaPuntos }
   | { tipo: "partida"; indice: number; semilla: number };
 
 export type MensajeDelWorker =
@@ -29,6 +30,7 @@ self.onmessage = async (ev: MessageEvent<MensajeAlWorker>) => {
   try {
     if (m.tipo === "iniciar") {
       fijarProgreso(m.progreso);
+      aplicarPuntos(m.puntos);
       mundo ??= construirMundo(await cargarMapa());
       sim = new Simulacion(mundo, m.opciones);
       sim.ponerOrdenes(m.ordenes);

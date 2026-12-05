@@ -6,6 +6,7 @@ import type { OpcionesSim } from "../sim/simulacion";
 import type { Ordenes } from "../sim/ordenes";
 import type { ResultadoPartida } from "../sim/clasificacion";
 import { copiaProgreso } from "./progreso";
+import { PUNTOS } from "../data/torneo";
 
 export interface Avance { hechas: number; total: number; texto: string; fraccion: number; }
 
@@ -59,7 +60,7 @@ export class SimRapida {
           } else if (m.tipo === "error") { console.error("Simulación rápida:", m.mensaje); acabar(); }
         };
         w.onerror = (e) => { console.error(e); acabar(); };
-        w.postMessage({ tipo: "iniciar", opciones, ordenes, progreso } satisfies MensajeAlWorker);
+        w.postMessage({ tipo: "iniciar", opciones, ordenes, progreso, puntos: { solos: [...PUNTOS.solos], duos: [...PUNTOS.duos], eliminacion: PUNTOS.eliminacion } } satisfies MensajeAlWorker);
       }
       this.alCancelar = acabar;
     });

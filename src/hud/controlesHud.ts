@@ -7,7 +7,7 @@ const GRUPOS: { titulo: string; acciones: Accion[] }[] = [
   { titulo: "Movimiento", acciones: ["adelante", "atras", "izquierda", "derecha", "saltar", "agachar", "sprint"] },
   { titulo: "Combate e inventario", acciones: ["disparar", "apuntar", "recargar", "interactuar", "pico", "casilla1", "casilla2", "casilla3", "casilla4", "casilla5", "siguiente", "anterior", "inventario"] },
   { titulo: "Construcción", acciones: ["muro", "suelo", "rampa", "cono", "editar"] },
-  { titulo: "Partida y pruebas", acciones: ["controles", "clasificacion", "minimapa", "formato", "torneo", "reiniciar", "teletransporte", "camaraLibre", "subir", "bajar", "depuracion"] },
+  { titulo: "Partida y pruebas", acciones: ["menu", "controles", "clasificacion", "minimapa", "formato", "torneo", "reiniciar", "teletransporte", "camaraLibre", "subir", "bajar", "depuracion"] },
   { titulo: "Modo coach", acciones: ["coach", "ordenes", "vistaCoach", "jugadorSiguiente", "jugadorAnterior", "velocidad"] },
 ];
 
