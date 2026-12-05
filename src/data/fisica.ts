@@ -19,7 +19,7 @@ export const PERSONAJE = {
   aceleracionAire: 9,
   friccion: 14,
   gravedad: 24,
-  impulsoSalto: 7.9,        // ≈ 1,3 m de salto
+  impulsoSalto: 8.4,        // ≈ 1,45 m de salto (se pasan vallas y pretiles de tejado)
   pendienteMaxima: 1.15,    // tan(49°): más inclinado no se puede subir andando
   profundidadNado: 1.25,
 };

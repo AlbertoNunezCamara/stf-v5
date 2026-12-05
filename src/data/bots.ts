@@ -81,7 +81,7 @@ export const PERCEPCION = {
 export const COMBATE = {
   reaccion: [0.75, 0.18] as [number, number],          // s desde que ve a alguien hasta que dispara (decisiones)
   giro: [3.5, 11] as [number, number],                 // rad/s al apuntar (aim)
-  error: [0.075, 0.014] as [number, number],           // rad de error de apuntado (aim)
+  error: [0.06, 0.008] as [number, number],           // rad de error de apuntado (aim)
   fallo: [0.25, 0.03] as [number, number],             // probabilidad de un error grande cada vez que corrige (consistencia)
   distEscopeta: 11,                                    // m: más cerca, saca la escopeta
   distPelea: 45,                                       // m: más lejos no busca pelea (salvo si le disparan)

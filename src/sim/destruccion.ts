@@ -23,6 +23,7 @@ export class Destruccion {
   /** Vuelve a levantar todo lo roto (nueva partida). */
   reiniciar() {
     for (const [k, c] of this.guardadas) Object.assign(this.col.cols[k], c);
+    this.col.version++;
     this.guardadas.length = 0;
     this.vida.clear();
     this.danadas.clear();

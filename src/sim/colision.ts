@@ -23,6 +23,8 @@ export interface ImpactoRayo { t: number; col: number; }   // col = −1 terreno
 
 export class MundoColision {
   readonly cols: Colisionador[] = [];
+  /** Sube con cada cambio (construcciones, piezas rotas o restauradas): sirve para invalidar cachés. */
+  version = 0;
   private readonly nc: number;
   private celdas: number[][];
   private sello: Uint32Array = new Uint32Array(0);
@@ -51,6 +53,7 @@ export class MundoColision {
 
   /** Quita un colisionador (pieza rota): deja de tocar rayos, suelos y paredes. */
   desactivar(k: number) {
+    this.version++;
     const c = this.cols[k];
     c.y0 = c.y1 = -1e6; c.hx = c.hz = 0;
   }
@@ -83,6 +86,7 @@ export class MundoColision {
   }
 
   private agregar(col: Colisionador) {
+    this.version++;
     const idx = this.cols.length;
     this.cols.push(col);
     const r = Math.hypot(col.hx, col.hz);

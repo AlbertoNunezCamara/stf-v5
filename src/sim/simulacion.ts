@@ -2,6 +2,7 @@
 // los 20 competidores y sus cerebros. Lo usa la partida con gráficos (que le pone delante al humano, la cámara y
 // el HUD) y la simulación rápida de torneos (en un Worker, sin nada más). No importa three ni toca el DOM.
 
+import { Navegador } from "../ai/camino";
 import { DT } from "../data/fisica";
 import { Mundo } from "../world/mundo";
 import { Personaje } from "./personaje";
@@ -58,6 +59,8 @@ const PERIODO_OBEDIENCIA = 30;
 
 export class Simulacion {
   readonly obra: Construccion;
+  /** Búsqueda de caminos de los bots (compartida). */
+  readonly nav: Navegador;
   readonly destruccion: Destruccion;
   readonly reboot: Reboot;
   readonly proy = new Proyectiles();
@@ -94,6 +97,7 @@ export class Simulacion {
     this.destruccion = new Destruccion(mundo.piezas, mundo.colision);
     this.reboot = new Reboot(mundo.colision, mundo.datos.json.spots);
     this.obra = new Construccion(mundo.colision);
+    this.nav = new Navegador(mundo.colision);
     this.cero = op.cero;
     this.duos = op.duos;
     this.torneo = op.torneo;
@@ -191,7 +195,7 @@ export class Simulacion {
     const col = this.mundo.colision;
     return {
       col, obra: this.obra, botin: this.botin, tormenta: this.tormenta, transporte: this.transporte,
-      competidores: this.competidores, ruidos: this.ruidos, naturales: this.mundo.naturales as Map<number, IdMaterial>,
+      competidores: this.competidores, ruidos: this.ruidos, nav: this.nav, navPresupuesto: { n: 3 }, naturales: this.mundo.naturales as Map<number, IdMaterial>,
       spots: this.mundo.datos.json.spots, tiempo: this.tiempo, caidas: this.caidas,
       surge: { estado: this.surge.estado, limite: this.surge.limite }, reboot: this.reboot,
       torneo: { importancia: TORNEOS[this.torneo].importancia, duos: this.duos }, nivelMedio: this.nivelMedio, equiposVivos: this.equiposVivos().size,

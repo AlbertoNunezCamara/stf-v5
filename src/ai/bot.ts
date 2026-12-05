@@ -21,6 +21,7 @@ import { FASES } from "../data/tormenta";
 import { PERSONAJE as FISICA_BOT } from "../data/fisica";
 import { PUNTOS, RIESGO, puntosPuesto } from "../data/torneo";
 import { orden } from "../sim/ordenes";
+import { Navegador, Punto, celdaEn } from "./camino";
 
 /** Lo que el bot necesita del mundo (todo lo que podría saber un jugador; lo que ve lo filtra la percepción). */
 export interface ContextoBot {
@@ -31,6 +32,9 @@ export interface ContextoBot {
   transporte: Transporte;
   competidores: Competidor[];
   ruidos: Ruido[];
+  /** Búsqueda de caminos y cuántas búsquedas quedan en este tick (se reparten entre los bots). */
+  nav: Navegador;
+  navPresupuesto: { n: number };
   naturales: Map<number, IdMaterial>;
   spots: Spot[];
   tiempo: number;
@@ -178,6 +182,19 @@ export class CerebroBot {
   private cubiertoCura = false;
   /** Hacia dónde vigila cuando está quieto. */
   private yawVigia = 0;
+  /** Fase en la que ha empezado a rotar (se compromete hasta llegar) y la rotación a la que volver tras lotear algo de camino. */
+  private faseRotacion = -1;
+  private tareaVuelta: Tarea | null = null;
+  /** Camino que sigue (puntos por recorrer), adónde lleva y cuándo se calculó; sinCamino: no lo hay (va recto). */
+  private ruta: Punto[] | null = null;
+  private rutaMeta: Punto | null = null;
+  private tRuta = -99;
+  private sinCamino = false;
+  /** Celdas por las que el camino pasaba pero no ha conseguido pasar (se olvidan con el tiempo). */
+  private bloqueadas = new Set<number>();
+  private tBloqueadas = 0;
+  /** El camino calculado llega al destino (o se va recto). */
+  private alcanzable = true;
   private ignorados = new Set<number>();
   private destino: { x: number; z: number; cofre: Cofre | null } | null = null;
   private dBusPrevio = Infinity;
@@ -455,11 +472,14 @@ export class CerebroBot {
     this.urgente = this.zonaUrgente(ctx);
     // retirarse con poca vida (si sabe y no se está sobreextendiendo): caja y curarse, o salir corriendo
     if (this.modo === "huir" && this.huir > 0) return;
+    // (huir corriendo de cerca es regalar la espalda: sin caja posible, solo se va si el rival está lejos o no le ve;
+    // y si el rival también está tocado, se remata)
+    const puedeCaja = s.build >= 40 && yo.materiales >= 5 * COSTE && !this.encajado(ctx);
+    const rivalTocado = visible && this.debil(enemigo!) > 0.55;
     if (this.modo === "pelear" && enemigo && p.vida + p.escudo < 50 && !this.sobreext && dEnemigo > 5 && this.curaUtil() >= 0
-      && this.az.prob(0.35 + s.decisiones / 200)) {
+      && !rivalTocado && (puedeCaja || dEnemigo > 25 || !visible) && this.az.prob(0.35 + s.decisiones / 200)) {
       this.modo = "huir"; this.huir = 4; this.objetivo = enemigo; this.estado = "retirándose";
-      if (s.build >= 45 && yo.materiales >= 5 * COSTE && !this.encajado(ctx))
-        this.cola = caja(p.pos.x, p.pos.y, p.pos.z, enemigo.p.pos.x - p.pos.x, enemigo.p.pos.z - p.pos.z);
+      if (puedeCaja) this.cola = caja(p.pos.x, p.pos.y, p.pos.z, enemigo.p.pos.x - p.pos.x, enemigo.p.pos.z - p.pos.z);
       return;
     }
     // sin arma solo se pelea a pico si le están pegando a bocajarro; si no, primero a lotear
@@ -567,6 +587,22 @@ export class CerebroBot {
     return v;
   }
 
+  /** Algo que merezca la pena casi de paso hacia la zona (cerca y sin alejarse de ella). */
+  private botinDeCamino(ctx: ContextoBot, zona: { x: number; z: number; r: number }): Tarea | null {
+    const yo = this.c, p = yo.p.pos, dz = Math.hypot(p.x - zona.x, p.z - zona.z);
+    let mejor: Tarea | null = null, nm = 0;
+    for (const o of ctx.botin.suelo) {
+      if (this.ignorados.has(o.id) || Math.abs(o.y - p.y) > 2) continue;
+      const d = Math.hypot(o.x - p.x, o.z - p.z);
+      if (d > 9 || Math.hypot(o.x - zona.x, o.z - zona.z) > dz + 2) continue;
+      const v = valorObjeto(yo, o.obj);
+      if (v < 2.5) continue;
+      const n = v / (d + 4);
+      if (n > nm) { nm = n; mejor = { tipo: "objeto", o, desde: ctx.tiempo }; }
+    }
+    return mejor;
+  }
+
   /** Lo tocado que se ve a un rival (0 = entero, 1 = a punto de caer): se ve al dispararle (los números de daño y la barra). */
   private debil(o: Competidor): number {
     return clamp((175 - o.p.vida - o.p.escudo) / 175, 0, 1);
@@ -635,6 +671,14 @@ export class CerebroBot {
     const zona = t.estado === "final" ? t.actual : t.siguiente;
     const dZona = Math.hypot(p.pos.x - zona.x, p.pos.z - zona.z);
     const comp = yo.companero;
+    // ya rotando en esta fase: sigue hasta llegar (sin dar media vuelta por el botín: solo lo que pilla de camino)
+    const rot = this.tarea?.tipo === "ir" && this.tarea.motivo === "zona" ? this.tarea : null;
+    if (rot && this.faseRotacion === t.fase && dZona > zona.r * 0.5 && Math.hypot(rot.x - p.pos.x, rot.z - p.pos.z) > 3.5) {
+      const deCamino = this.botinDeCamino(ctx, zona);
+      if (deCamino) { this.tareaVuelta = rot; return deCamino; }
+      this.estado = "rotando";
+      return rot;
+    }
     if (t.estado !== "previa" && dZona > zona.r * 0.8) {
       const necesita = (dZona - zona.r * 0.5) / 5.4;
       // margen: cuanto mejor rota, antes; los pasivos y rotadores, antes aún; los w-key, tarde; y alguno se despista
@@ -649,6 +693,7 @@ export class CerebroBot {
         const ya = this.tarea?.tipo === "ir" && this.tarea.motivo === "zona" ? this.tarea : null;
         if (ya) return ya;
         this.estado = "rotando";
+        this.faseRotacion = t.fase;
         // en dúo rotan al mismo punto (el que decide primero)
         const suyo = comp?.enJuego && comp.puntoRotacion?.fase === t.fase ? comp.puntoRotacion : null;
         let x: number, z: number;
@@ -661,6 +706,15 @@ export class CerebroBot {
         return { tipo: "ir", x, y: ctx.col.superficie(x, z, 300), z, motivo: "zona", desde: ctx.tiempo };
       }
     }
+    // tras coger algo de camino, de vuelta a la rotación
+    if (this.tareaVuelta && this.faseRotacion === t.fase && (this.tarea === null || this.tarea === this.tareaVuelta || this.tarea.tipo === "cofre" || this.tarea.tipo === "objeto")) {
+      const v = this.tareaVuelta;
+      const sigue = this.tarea && this.tarea !== v && ((this.tarea.tipo === "cofre" && !this.tarea.c.abierto) || (this.tarea.tipo === "objeto" && ctx.botin.suelo.includes(this.tarea.o)));
+      if (sigue) return this.tarea;
+      this.tareaVuelta = null;
+      if (v.tipo === "ir" && dZona > zona.r * 0.5) { this.estado = "rotando"; return v; }
+    }
+    this.tareaVuelta = null;
     const tt = this.tarea;
     // reboot: con la tarjeta, a la furgoneta más cercana; con el compañero muerto, a por su tarjeta
     const rebootPosible = ctx.tiempo - this.sinReboot > 25;
@@ -814,10 +868,12 @@ export class CerebroBot {
       if (t.c.abierto) { this.tarea = null; return; }
       if (Math.hypot(t.c.x - p.pos.x, (t.c.y - p.pos.y) * 2, t.c.z - p.pos.z) < BOTIN.radioCofre - 0.3) { a.abrir = t.c; this.tarea = null; this.tPensar = 0.4; return; }
       this.irA(ctx, a, t.c.x, t.c.y, t.c.z, dt, true);
+      if (!this.alcanzable) { this.ignorados.add(t.c.id); this.tarea = null; this.tPensar = 0; }
     } else if (t.tipo === "objeto") {
       if (!ctx.botin.suelo.includes(t.o)) { this.tarea = null; return; }
       if (Math.hypot(t.o.x - p.pos.x, (t.o.y - p.pos.y) * 2, t.o.z - p.pos.z) < 1.6) { a.recoger = t.o; this.tarea = null; this.tPensar = 0.2; return; }
       this.irA(ctx, a, t.o.x, t.o.y, t.o.z, dt, true);
+      if (!this.alcanzable) { this.ignorados.add(t.o.id); this.tarea = null; this.tPensar = 0; }
     } else if (t.tipo === "farmear") {
       const c = ctx.col.cols[t.k];
       if (c.y1 < -1e5) { this.tarea = null; this.tPensar = 0; return; }
@@ -862,46 +918,100 @@ export class CerebroBot {
     return d > 2.5 && ctx.tiempo - this.tMejor > 12;
   }
 
-  /** Andar hacia un punto: subir rompiendo techos o con rampas, bajar rompiendo el suelo, y salir de atascos. */
-  private irA(ctx: ContextoBot, a: AccionBot, x: number, y: number, z: number, dt: number, sprint: boolean) {
+  /** Punto al que dirigirse ahora para llegar a (x, y, z): el siguiente del camino (o el propio destino si se va recto). */
+  private siguientePunto(ctx: ContextoBot, x: number, y: number, z: number): Punto {
+    const p = this.c.p.pos;
+    const meta = this.rutaMeta;
+    const cambia = !meta || Math.hypot(meta.x - x, meta.z - z) > 2.5 || Math.abs(meta.y - y) > 2;
+    const atascado = this.atasco >= 2 && ctx.tiempo - this.tRuta > 1.5;
+    // atascado siguiendo un camino: esa celda no se puede pasar (para él, ahora): otro camino
+    if (atascado && this.ruta?.length) {
+      if (ctx.tiempo - this.tBloqueadas > 25) this.bloqueadas.clear();
+      this.tBloqueadas = ctx.tiempo;
+      this.bloqueadas.add(celdaEn(this.ruta[0].x, this.ruta[0].z));
+    }
+    if ((cambia || atascado || ctx.tiempo - this.tRuta > 6) && ctx.navPresupuesto.n > 0) {
+      ctx.navPresupuesto.n--;
+      this.tRuta = ctx.tiempo;
+      this.rutaMeta = { x, y, z };
+      const d = Math.hypot(x - p.x, z - p.z);
+      // desde el suelo que pisa (aunque esté en el aire de un salto)
+      const py = this.c.p.enSuelo ? p.y : ctx.col.superficie(p.x, p.z, p.y + 0.1);
+      // si se puede ir recto (los primeros 35 m), recto; si no, A*
+      const k = Math.min(1, 35 / Math.max(1, d));
+      const yr = ctx.nav.tramo(p.x, p.z, py, p.x + (x - p.x) * k, p.z + (z - p.z) * k);
+      const recto = !atascado && !Number.isNaN(yr) && (k < 1 || Math.abs(yr - y) < 1.6);
+      this.ruta = recto ? null : ctx.nav.buscar({ x: p.x, y: py, z: p.z }, { x, y, z }, d > 60 ? 3000 : 1800, ctx.tiempo, this.bloqueadas.size ? this.bloqueadas : undefined);
+      this.sinCamino = !recto && !this.ruta;
+      this.alcanzable = recto || (!!this.ruta && ctx.nav.completo);
+    }
+    const r = this.ruta;
+    if (r) {
+      while (r.length > 1 && Math.hypot(r[0].x - p.x, r[0].z - p.z) < 1.1 && Math.abs(r[0].y - p.y) < 1.8) r.shift();
+      if (r.length === 1 && Math.hypot(r[0].x - p.x, r[0].z - p.z) < 1.1 && Math.abs(r[0].y - p.y) < 1.8) this.ruta = null;
+      if (this.ruta) return r[0];
+    }
+    return { x, y, z };
+  }
+
+  /** Andar hacia un punto siguiendo el camino; si no lo hay: subir rompiendo techos o con rampas, bajar rompiendo el suelo, y salir de atascos. */
+  private irA(ctx: ContextoBot, a: AccionBot, x0: number, y0: number, z0: number, dt: number, sprint: boolean) {
     const p = this.c.p, m = a.mando;
+    const q = this.siguientePunto(ctx, x0, y0, z0);
+    const x = q.x, y = q.y, z = q.z;
     const dx = x - p.pos.x, dz = z - p.pos.z, dh = Math.hypot(dx, dz), dy = y - p.pos.y;
     let yawObj = yawHacia(dx, dz);
     if (this.tRodeo > 0) { this.tRodeo -= dt; yawObj = this.rodeoYaw; }
     m.adelante = 1;
     m.sprint = sprint;
+    // un escalón alto en el camino: saltarlo; una valla o un pretil: saltar a la distancia justa para pasar en lo alto del salto
+    if (this.ruta && p.enSuelo) {
+      if (q.salto) {
+        const l = dh || 1, r = ctx.col.rayo(p.pos.x, p.pos.y + 0.3, p.pos.z, dx / l, 0, dz / l, 3);
+        const lejos = p.velocidadHorizontal > 6 ? 2.3 : 1.8;
+        if ((r.t < lejos && r.t > lejos - 1.2) || dh < 1.2) m.saltar = true;
+        else if (r.t <= lejos - 1.2) m.adelante = -0.6;   // demasiado pegado: un paso atrás para coger carrerilla
+      }
+    }
     let pitchObj = 0;
-    if (dy > 2.4 && dh < 6) {
-      // está encima: si hay techo, romperlo; si no, rampa
+    const directo = !this.ruta;
+    if (directo && this.sinCamino && dy > 2.4 && dh < 6) {
+      // está encima y no hay camino: si hay techo, romperlo; si no, rampa
       const techo = ctx.col.techo(p.pos.x, p.pos.z, p.pos.y + 1.9);
       if (techo < p.pos.y + 4.6) { a.casilla = -1; pitchObj = 1.35; a.disparar = true; m.adelante = 0; }
       else if (this.c.materiales >= COSTE + (this.modo === "pelear" ? 0 : this.reserva) && this.tConstruir <= 0) { a.construir = "rampa"; a.yawObra = yawObj; this.tConstruir = 0.5; }
-    } else if (dy < -2.4 && dh < 2.2) {
-      // está debajo: romper el suelo
+    } else if (directo && this.sinCamino && dy < -2.4 && dh < 2.2) {
+      // está debajo y no hay camino: romper el suelo
       a.casilla = -1; pitchObj = -1.4; a.disparar = true; m.adelante = 0.2;
     }
-    this.girarHacia(yawObj, pitchObj, 7, dt);
+    this.girarHacia(yawObj, pitchObj, 9, dt);
     // atascos
     this.tAtasco -= dt;
     if (this.tAtasco <= 0) {
-      this.tAtasco = 0.7;
+      this.tAtasco = 0.6;
       const movido = Math.hypot(p.pos.x - this.refX, p.pos.z - this.refZ);
-      this.atasco = movido < 0.5 && dh > 1.5 && m.adelante > 0.5 ? this.atasco + 1 : 0;
+      this.atasco = movido < 0.6 && (dh > 1.2 || Math.abs(dy) > 1.5) && m.adelante > 0.5 ? this.atasco + 1 : 0;
       this.refX = p.pos.x; this.refZ = p.pos.z;
-      // atascado de verdad: rodear (de lado, y si sigue, en cualquier dirección)
-      if (this.atasco >= (this.kSpot > 60 ? 3 : 4) && this.tRodeo <= 0) {
+      // atascado de verdad (ni con camino): rodear
+      if (this.atasco >= 4 && this.tRodeo <= 0) {
         this.rodeoYaw = yawObj + (this.atasco >= 7 ? this.az.rango(-Math.PI, Math.PI) : (this.az.prob(0.5) ? 1 : -1) * Math.PI / 2);
-        this.tRodeo = this.az.rango(1.2, 2.5);
+        this.tRodeo = this.az.rango(0.8, 1.6);
+        this.ruta = null; this.rutaMeta = null;
       }
     }
     if (this.atasco >= 1 && this.atasco < 3) m.saltar = this.az.prob(0.5);
-    if (this.atasco >= 2) {
+    if (this.atasco >= 3) {
       // ¿algo rompible delante? a picarlo
       const o = this.ojo(), fx = -Math.sin(yawObj), fz = -Math.cos(yawObj);
       let r = ctx.col.rayo(o.x, p.pos.y + 1.1, o.z, fx, 0, fz, 2.6), alto = true;
       if (!(r.col >= 0 && ctx.rompible(r.col))) { r = ctx.col.rayo(o.x, p.pos.y + 0.45, o.z, fx, 0, fz, 2.6); alto = false; }
+      // sin camino y en alto (tejado con pretil, piso sin salida): romper el suelo para bajar
+      const abajo = ctx.col.rayo(o.x, p.pos.y + 0.3, o.z, 0, -1, 0, 1.2);
       if (r.col >= 0 && ctx.rompible(r.col)) { a.casilla = -1; a.disparar = true; this.pitch = alto ? -0.25 : -0.65; }
-      else if (this.atasco >= 3 && this.c.materiales >= COSTE + this.reserva && this.tConstruir <= 0 && dy > 0.8) { a.construir = "rampa"; a.yawObra = yawObj; this.tConstruir = 0.6; }
+      else if (this.sinCamino && abajo.col >= 0 && ctx.rompible(abajo.col) && p.pos.y - ctx.col.terreno.altura(p.pos.x, p.pos.z) > 2.5) {
+        a.casilla = -1; a.disparar = true; this.pitch = -1.45; m.adelante = 0;
+      }
+      else if (this.atasco >= 4 && this.c.materiales >= COSTE + this.reserva && this.tConstruir <= 0 && dy > 0.8) { a.construir = "rampa"; a.yawObra = yawObj; this.tConstruir = 0.6; }
     }
   }
 
@@ -977,7 +1087,13 @@ export class CerebroBot {
       && Math.abs(this.pitch - pitchObj - this.errPitch) < tol * 1.4;
     // apuntar con la mira con el fusil a media y larga distancia (y la escopeta no)
     a.apuntar = esFusil && d > 9;
-    const puede = ((visible && ctx.tiempo - desde > reaccion) || romper) && encima && (!datos || d < datos.alcance * 0.9) && this.peek?.fase !== "editando";
+    let puede = ((visible && ctx.tiempo - desde > reaccion) || romper) && encima && (!datos || d < datos.alcance * 0.9) && this.peek?.fase !== "editando";
+    // línea de tiro: si lo que hay delante de la mira es una pared (y no la pieza que quiere romper), no gasta balas
+    if (puede && !romper && datos) {
+      const fx = -Math.sin(this.yaw) * Math.cos(this.pitch), fy = Math.sin(this.pitch), fz = -Math.cos(this.yaw) * Math.cos(this.pitch);
+      const r = ctx.col.rayo(ojo.x, ojo.y, ojo.z, fx, fy, fz, d);
+      if (r.t < d - 1.2) puede = false;
+    }
     if (puede && datos) {
       if (!datos.automatica) {
         a.disparar = !this.pulsoPrevio;
@@ -1014,14 +1130,8 @@ export class CerebroBot {
     // de lado y saltando algo; a tiros sueltos, agachado
     const m = a.mando;
     if (this.urgente && !quieto) {
-      const guardaYaw = this.yaw, guardaPitch = this.pitch;
-      this.irA(ctx, a, this.urgente.x, this.urgente.y, this.urgente.z, dt, !a.disparar);
+      this.moverMirando(ctx, a, dt, this.urgente.x, this.urgente.y, this.urgente.z, !a.disparar);
       if (a.casilla === -1 && casilla >= 0 && !a.disparar) a.casilla = casilla;
-      // corre hacia la zona mirando al rival: el avance se reparte entre delante y el lado
-      const rumbo = this.yaw;
-      this.yaw = guardaYaw; this.pitch = guardaPitch;
-      const rel = difAngulo(this.yaw, rumbo);
-      m.adelante = Math.cos(rel); m.derecha = -Math.sin(rel);
       this.estado = "rotando y peleando con " + o.nombre;
     } else if (quieto) {
       m.adelante = 0; m.derecha = 0;
@@ -1037,13 +1147,22 @@ export class CerebroBot {
       m.sprint = (!datos && d > 4) || (empuja && d > pref + 15);
       if (esFusil && d > COMBATE.tiroSuelto && !m.sprint) { m.agachar = true; m.adelante = 0; }
     } else if (!romper) {
-      // perdido de vista: ir a donde estaba (con el arma en la mano)
+      // perdido de vista: si le conviene empujar (rival tocado u ocupado, es agresivo, va por debajo en el surge o se
+      // sobreextiende), va a por él apuntando a donde estaba; si no, aguanta el ángulo (agachado, apuntando a donde
+      // asomará, recargando) y solo pasado un rato se acerca con cuidado
       const dh = Math.hypot(tx - p.pos.x, tz - p.pos.z);
       if (dh < 2.5) { this.mem.delete(o); this.objetivo = null; this.modo = "mover"; this.tPensar = 0; return; }
-      const guardaYaw = this.yaw, guardaPitch = this.pitch;
-      this.irA(ctx, a, tx, ty, tz, dt, false);
-      if (a.casilla === -1 && casilla >= 0 && !a.disparar) a.casilla = casilla;
-      this.yaw = guardaYaw + difAngulo(guardaYaw, this.yaw); this.pitch = guardaPitch + (this.pitch - guardaPitch);
+      const perdido = ctx.tiempo - rec.t;
+      const empujar = this.debil(o) > 0.45 || this.ocupado(o) || this.per.riesgo > 0.7 || this.margen < 0 || this.sobreext;
+      if (empujar || perdido > 2.5 + this.s.decisiones / 50) {
+        this.moverMirando(ctx, a, dt, tx, ty, tz, empujar && dh > 8);
+        if (a.casilla === -1 && casilla >= 0 && !a.disparar) a.casilla = casilla;
+        this.estado = (empujar ? "empujando a " : "buscando a ") + o.nombre;
+      } else {
+        m.adelante = 0; m.derecha = 0;
+        m.agachar = true;
+        this.estado = "aguantando el ángulo a " + o.nombre;
+      }
     }
 
     // construir: caja si le dan (los buenos), muro o rampa si no; rampas con muro delante si el rival está más alto;
@@ -1072,6 +1191,20 @@ export class CerebroBot {
         this.tConstruir = lerpStat(OBRA_BOT.intervalo, s.build) * 2;
       }
     }
+  }
+
+  /** Andar hacia un punto (por el camino) sin dejar de apuntar a donde apunta ahora: el avance se reparte entre delante y el lado. */
+  private moverMirando(ctx: ContextoBot, a: AccionBot, dt: number, x: number, y: number, z: number, sprint: boolean) {
+    const m = a.mando, guardaYaw = this.yaw, guardaPitch = this.pitch;
+    const disparando = a.disparar;
+    this.irA(ctx, a, x, y, z, dt, sprint);
+    const rumbo = this.yaw;
+    this.yaw = guardaYaw; this.pitch = guardaPitch;
+    // si irA ha decidido picar algo (atasco), se respeta su mira; si no, se sigue apuntando
+    if (a.casilla === -1 && a.disparar && !disparando) { this.yaw = rumbo; return; }
+    const rel = difAngulo(this.yaw, rumbo);
+    m.adelante = Math.cos(rel); m.derecha = -Math.sin(rel);
+    if (m.adelante < 0.3) m.sprint = false;
   }
 
   /** Piece control: si una pieza del rival tapa la línea, se le dispara; al caer, se pone una propia en su hueco. Devuelve si está tirando su pieza. */
@@ -1141,7 +1274,11 @@ export class CerebroBot {
       this.girarHacia(yawHacia(o.p.pos.x - p.pos.x, o.p.pos.z - p.pos.z), 0, 8, dt);
       return;
     }
-    // sin caja: correr en dirección contraria (hacia la zona si puede)
+    // sin caja: correr en dirección contraria (hacia la zona si puede), poniendo muros entre los dos si tiene materiales
+    if (this.c.materiales >= COSTE && this.tConstruir <= 0 && this.vistos.has(o)) {
+      a.construir = "muro"; a.yawObra = yawHacia(o.p.pos.x - p.pos.x, o.p.pos.z - p.pos.z);
+      this.tConstruir = lerpStat(COMBATE.construirCada, this.s.build) + 0.4;
+    }
     const t = ctx.tormenta, z = t.estado === "final" ? t.actual : t.siguiente;
     let dx = p.pos.x - o.p.pos.x, dz = p.pos.z - o.p.pos.z;
     const l = Math.hypot(dx, dz) || 1, lz = Math.hypot(z.x - p.pos.x, z.z - p.pos.z) || 1;
