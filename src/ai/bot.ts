@@ -170,7 +170,6 @@ export class CerebroBot {
   private objetivo: Competidor | null = null;
   private tarea: Tarea | null = null;
   /** Puntuación de la tarea de botín en curso (para cambiar solo si aparece algo claramente mejor). */
-  private notaTarea = 0;
   /** Disparo: cuándo pulsó por última vez, ráfaga en curso y cambio a fusil tras el escopetazo. */
   private tUltimoTiro = -9;
   private rafaga = 0;
@@ -182,9 +181,16 @@ export class CerebroBot {
   private cubiertoCura = false;
   /** Hacia dónde vigila cuando está quieto. */
   private yawVigia = 0;
-  /** Fase en la que ha empezado a rotar (se compromete hasta llegar) y la rotación a la que volver tras lotear algo de camino. */
-  private faseRotacion = -1;
-  private tareaVuelta: Tarea | null = null;
+  /** Su plan: los pasos que piensa hacer, en orden (el primero es el que hace ahora); cuándo y por qué lo hizo. */
+  plan: Tarea[] = [];
+  private tPlan = -99;
+  private fasePlan = -1;
+  motivoPlan = "";
+  /** Acaba de salir de una pelea o de curarse: lo que tenía pensado puede no valer. */
+  private trasPelea = false;
+  private pasoActual: Tarea | null = null;
+  /** Desde cuándo está al lado del botín que busca sin conseguir cogerlo (-1: no lo está). */
+  private tCerca = -1;
   /** Camino que sigue (puntos por recorrer), adónde lleva y cuándo se calculó; sinCamino: no lo hay (va recto). */
   private ruta: Punto[] | null = null;
   private rutaMeta: Punto | null = null;
@@ -530,6 +536,7 @@ export class CerebroBot {
       this.modo = "curar"; this.estado = "curándose"; return;
     }
     if (this.modo === "curar") { this.c.inv.curando = 0; this.cubiertoCura = false; }
+    if (this.modo !== "mover") this.trasPelea = true;
     this.modo = "mover";
     this.tarea = this.elegirTarea(ctx);
   }
@@ -585,22 +592,6 @@ export class CerebroBot {
     else if (actitud === "pasivo") v -= 1.2;
     if (orden(yo, "evitarSurge") && ctx.surge.estado !== "no" && this.margen >= 0 && this.margen < 30) v += 1;
     return v;
-  }
-
-  /** Algo que merezca la pena casi de paso hacia la zona (cerca y sin alejarse de ella). */
-  private botinDeCamino(ctx: ContextoBot, zona: { x: number; z: number; r: number }): Tarea | null {
-    const yo = this.c, p = yo.p.pos, dz = Math.hypot(p.x - zona.x, p.z - zona.z);
-    let mejor: Tarea | null = null, nm = 0;
-    for (const o of ctx.botin.suelo) {
-      if (this.ignorados.has(o.id) || Math.abs(o.y - p.y) > 2) continue;
-      const d = Math.hypot(o.x - p.x, o.z - p.z);
-      if (d > 9 || Math.hypot(o.x - zona.x, o.z - zona.z) > dz + 2) continue;
-      const v = valorObjeto(yo, o.obj);
-      if (v < 2.5) continue;
-      const n = v / (d + 4);
-      if (n > nm) { nm = n; mejor = { tipo: "objeto", o, desde: ctx.tiempo }; }
-    }
-    return mejor;
   }
 
   /** Lo tocado que se ve a un rival (0 = entero, 1 = a punto de caer): se ve al dispararle (los números de daño y la barra). */
@@ -667,56 +658,10 @@ export class CerebroBot {
 
   private elegirTarea(ctx: ContextoBot): Tarea | null {
     const yo = this.c, p = yo.p, t = ctx.tormenta;
-    // rotación: zona segura siguiente, con más margen cuanto mejor rota
     const zona = t.estado === "final" ? t.actual : t.siguiente;
-    const dZona = Math.hypot(p.pos.x - zona.x, p.pos.z - zona.z);
     const comp = yo.companero;
-    // ya rotando en esta fase: sigue hasta llegar (sin dar media vuelta por el botín: solo lo que pilla de camino)
-    const rot = this.tarea?.tipo === "ir" && this.tarea.motivo === "zona" ? this.tarea : null;
-    if (rot && this.faseRotacion === t.fase && dZona > zona.r * 0.5 && Math.hypot(rot.x - p.pos.x, rot.z - p.pos.z) > 3.5) {
-      const deCamino = this.botinDeCamino(ctx, zona);
-      if (deCamino) { this.tareaVuelta = rot; return deCamino; }
-      this.estado = "rotando";
-      return rot;
-    }
-    if (t.estado !== "previa" && dZona > zona.r * 0.8) {
-      const necesita = (dZona - zona.r * 0.5) / 5.4;
-      // margen: cuanto mejor rota, antes; los pasivos y rotadores, antes aún; los w-key, tarde; y alguno se despista
-      // y en los torneos importantes, antes todavía (a full posición)
-      const rotar = orden(yo, "rotar");
-      const margen = Math.max(0, 30 - this.s.rotacion * 0.2 + this.per.margenRotacion + ctx.torneo.importancia * 20 - (this.tarde ? 18 : 0)
-        + (rotar === "pronto" ? 25 : rotar === "tarde" ? -20 : 0));
-      const queda = t.estado === "espera" ? t.restante + FASES[t.fase].cierre * 0.5 : t.estado === "cierre" ? t.restante * 0.5 : 0;
-      // con el reboot pendiente solo rota si ya no queda tiempo (sin margen)
-      const reboot = !!yo.tarjeta || (comp && !comp.vivo && ctx.reboot.tarjetas.some((k) => k.de === comp));
-      if (t.fuera(p.pos.x, p.pos.z) || queda < necesita + (reboot ? 0 : margen)) {
-        const ya = this.tarea?.tipo === "ir" && this.tarea.motivo === "zona" ? this.tarea : null;
-        if (ya) return ya;
-        this.estado = "rotando";
-        this.faseRotacion = t.fase;
-        // en dúo rotan al mismo punto (el que decide primero)
-        const suyo = comp?.enJuego && comp.puntoRotacion?.fase === t.fase ? comp.puntoRotacion : null;
-        let x: number, z: number;
-        if (suyo) { x = suyo.x + this.az.rango(-4, 4); z = suyo.z + this.az.rango(-4, 4); }
-        else {
-          const k = (zona.r * this.az.rango(0.2, 0.55)) / Math.max(1, dZona);
-          x = zona.x + (p.pos.x - zona.x) * k; z = zona.z + (p.pos.z - zona.z) * k;
-          yo.puntoRotacion = { x, z, fase: t.fase };
-        }
-        return { tipo: "ir", x, y: ctx.col.superficie(x, z, 300), z, motivo: "zona", desde: ctx.tiempo };
-      }
-    }
-    // tras coger algo de camino, de vuelta a la rotación
-    if (this.tareaVuelta && this.faseRotacion === t.fase && (this.tarea === null || this.tarea === this.tareaVuelta || this.tarea.tipo === "cofre" || this.tarea.tipo === "objeto")) {
-      const v = this.tareaVuelta;
-      const sigue = this.tarea && this.tarea !== v && ((this.tarea.tipo === "cofre" && !this.tarea.c.abierto) || (this.tarea.tipo === "objeto" && ctx.botin.suelo.includes(this.tarea.o)));
-      if (sigue) return this.tarea;
-      this.tareaVuelta = null;
-      if (v.tipo === "ir" && dZona > zona.r * 0.5) { this.estado = "rotando"; return v; }
-    }
-    this.tareaVuelta = null;
     const tt = this.tarea;
-    // reboot: con la tarjeta, a la furgoneta más cercana; con el compañero muerto, a por su tarjeta
+    // ---- lo que pasa por delante del plan (se mira siempre): reboot, compañero lejos, ruidos que le interesan
     const rebootPosible = ctx.tiempo - this.sinReboot > 25;
     if (yo.tarjeta && rebootPosible) {
       const f = ctx.reboot.cercana(p.pos.x, p.pos.z);
@@ -736,12 +681,12 @@ export class CerebroBot {
     // reagruparse si el compañero se ha alejado (más pegados cuanto más compenetrados)
     if (comp?.enJuego && Math.hypot(comp.p.pos.x - p.pos.x, comp.p.pos.z - p.pos.z) > (orden(yo, "reagrupar") ? 14 : 60 - yo.compenetracion * 0.4)) {
       this.estado = "con el compañero";
-      return { tipo: "ir", x: comp.p.pos.x, y: comp.p.pos.y, z: comp.p.pos.z, motivo: "companero", desde: ctx.tiempo };
+      return tt?.tipo === "ir" && tt.motivo === "companero" ? tt : { tipo: "ir", x: comp.p.pos.x, y: comp.p.pos.y, z: comp.p.pos.z, motivo: "companero", desde: ctx.tiempo };
     }
     // investigar lo que oye o meterse en una pelea ajena (según la personalidad; si va por debajo en el surge, más)
     const armado = yo.armaUsable("fusil") >= 0 || yo.armaUsable("escopeta") >= 0;
     const o = this.oido;
-    if (o && armado && o.t > this.tOidoDecidido && ctx.tiempo - o.t < 3 && p.vida + p.escudo > 60) {
+    if (o && armado && o.t > this.tOidoDecidido && ctx.tiempo - o.t < 3 && p.vida + p.escudo > 60 && !this.debeRotar(ctx)) {
       this.tOidoDecidido = o.t;
       // solo si le compensa: contra un rival medio, y si es una pelea ajena, con él ya ocupado
       const compensa = this.valorPelea(ctx, null, o.disparo) > 0;
@@ -750,79 +695,240 @@ export class CerebroBot {
       if (this.az.prob(prob)) { this.estado = o.disparo ? "a la pelea" : "investigando"; return { tipo: "ir", x: o.x, y: o.y, z: o.z, motivo: "ruido", desde: ctx.tiempo }; }
     }
     if (tt?.tipo === "ir" && tt.motivo === "ruido" && Math.hypot(tt.x - p.pos.x, tt.z - p.pos.z) > 4 && ctx.tiempo - tt.desde < 20) return tt;
-    // mantener la tarea de loteo/farmeo en curso si sigue valiendo
-    // si pelear no le compensa, deja el botín que un rival conocido tiene más cerca (así no se choca con él)
-    const rivales = this.valorPelea(ctx, null) < 0 ? [...this.mem.values()].filter((m) => ctx.tiempo - m.t < 4) : [];
-    const disputado = (x: number, z: number) => {
-      const d = Math.hypot(x - p.pos.x, z - p.pos.z);
-      return rivales.some((m) => { const dr = Math.hypot(x - m.x, z - m.z); return dr < 15 && dr < d; });
-    };
-    // botín: lo que más le sirve por metro andado (un arma que le falta compensa un rodeo; munición sobrante, no).
-    // Sigue con lo que iba a por ello salvo que aparezca algo bastante mejor.
-    const sigueValiendo = (tt?.tipo === "cofre" && !tt.c.abierto && !this.ignorados.has(tt.c.id) && !disputado(tt.c.x, tt.c.z))
-      || (tt?.tipo === "objeto" && ctx.botin.suelo.includes(tt.o) && valorObjeto(yo, tt.o.obj) > 0);
-    let mejor: Tarea | null = null, nMejor = 0;
-    const armadoBien = yo.armaUsable("fusil") >= 0 && yo.armaUsable("escopeta") >= 0;
-    const libres = yo.inv.casillas.filter((o) => !o).length;
-    // un cofre: arma si le falta; si no, curas y materiales
-    const vCofre = !armado ? 16 : !armadoBien ? 9 : libres > 0 ? 4 : yo.materiales < 200 ? 2.5 : 0;
-    // al principio se lotea con calma; cuando la zona aprieta, solo lo que está de paso
+
+    // ---- el plan: se sigue paso a paso y solo se rehace cuando pasa algo
+    const quitados = this.depurarPlan(ctx);
+    const motivo = this.motivoReplan(ctx, quitados);
+    if (motivo) {
+      this.plan = this.planificar(ctx);
+      this.tPlan = ctx.tiempo;
+      this.fasePlan = t.fase;
+      this.motivoPlan = motivo;
+    }
+    const paso = this.plan[0] ?? null;
+    // un paso nuevo empieza a contar ahora (para saber si se le resiste)
+    if (paso && paso !== this.pasoActual) { paso.desde = ctx.tiempo; this.pasoActual = paso; this.tCerca = -1; }
+    if (!paso) { this.estado = ctx.tiempo < this.tQuieto ? "en posición" : "vigilando"; return null; }
+    this.estado = paso.tipo === "cofre" || paso.tipo === "objeto" ? "loteando" : paso.tipo === "farmear" ? "farmeando"
+      : paso.motivo === "zona" ? "rotando" : "posicionándose";
+    void zona;
+    return paso;
+  }
+
+  /** Lo que no deja seguir con su plan: si un rival que conoce está más cerca de ese botín que él (y pelear no le compensa). */
+  private disputado(ctx: ContextoBot, x: number, z: number): boolean {
+    if (this.valorPelea(ctx, null) >= 0) return false;
+    const p = this.c.p.pos, d = Math.hypot(x - p.x, z - p.z);
+    for (const m of this.mem.values()) {
+      if (ctx.tiempo - m.t > 4) continue;
+      const dr = Math.hypot(x - m.x, z - m.z);
+      if (dr < 15 && dr < d) return true;
+    }
+    return false;
+  }
+
+  /** ¿Sigue valiendo este paso del plan? */
+  private pasoValido(ctx: ContextoBot, q: Tarea): boolean {
+    const yo = this.c;
+    if (q.tipo === "cofre") return !q.c.abierto && !this.ignorados.has(q.c.id) && !this.disputado(ctx, q.c.x, q.c.z);
+    if (q.tipo === "objeto") return ctx.botin.suelo.includes(q.o) && !this.ignorados.has(q.o.id) && valorObjeto(yo, q.o.obj) > 0.5 && !this.disputado(ctx, q.o.x, q.o.z);
+    if (q.tipo === "farmear") return ctx.col.cols[q.k].y1 > -1e5 && yo.materiales < 300 && !this.ignorados.has(-q.k - 1);
+    if (q.motivo === "pasear" || q.motivo === "zona") return !ctx.tormenta.fuera(q.x, q.z) || q.motivo === "zona";
+    return true;
+  }
+
+  /** Quita del principio del plan los pasos que ya no valen. Devuelve cuántos ha quitado. */
+  private depurarPlan(ctx: ContextoBot): number {
+    let n = 0;
+    while (this.plan.length && !this.pasoValido(ctx, this.plan[0])) { this.plan.shift(); n++; }
+    // los de más adelante también (sin contarlos: no cambian lo que hace ahora)
+    this.plan = this.plan.filter((q, i) => i === 0 || this.pasoValido(ctx, q));
+    return n;
+  }
+
+  /** Tiene que ponerse a rotar ya (o está fuera de la zona). */
+  private debeRotar(ctx: ContextoBot): boolean {
+    return this.tiempoLibre(ctx) <= 0;
+  }
+
+  /** Segundos que le quedan antes de tener que ponerse a rotar (con su margen); Infinity si no hace falta. */
+  private tiempoLibre(ctx: ContextoBot, desde?: { x: number; z: number }): number {
+    const t = ctx.tormenta, yo = this.c, p = desde ?? yo.p.pos;
+    if (t.estado === "previa") return Infinity;
+    const zona = t.estado === "final" ? t.actual : t.siguiente;
+    const dZona = Math.hypot(p.x - zona.x, p.z - zona.z);
+    if (t.fuera(p.x, p.z) && !desde) return 0;
+    if (dZona < zona.r * 0.8) return Infinity;
+    const necesita = (dZona - zona.r * 0.5) / 5.4;
+    // margen: cuanto mejor rota, antes; los pasivos y rotadores, antes aún; los w-key, tarde; y alguno se despista
+    // y en los torneos importantes, antes todavía (a full posición)
+    const rotar = orden(yo, "rotar"), comp = yo.companero;
+    const reboot = !!yo.tarjeta || (comp && !comp.vivo && ctx.reboot.tarjetas.some((k) => k.de === comp));
+    const margen = reboot ? 0 : Math.max(0, 30 - this.s.rotacion * 0.2 + this.per.margenRotacion + ctx.torneo.importancia * 20 - (this.tarde ? 18 : 0)
+      + (rotar === "pronto" ? 25 : rotar === "tarde" ? -20 : 0));
+    const queda = t.estado === "espera" ? t.restante + FASES[t.fase].cierre * 0.5 : t.estado === "cierre" ? t.restante * 0.5 : 0;
+    return queda - necesita - margen;
+  }
+
+  /** Si hay que rehacer el plan, por qué. Los buenos buscan antes una alternativa cuando algo les tuerce el plan. */
+  private motivoReplan(ctx: ContextoBot, quitados: number): string | null {
+    const t = ctx.tormenta, s = this.s, hace = ctx.tiempo - this.tPlan;
+    if (this.fasePlan !== t.fase) return "zona nueva";
+    const primero = this.plan[0];
+    // hay que rotar ya y el plan no va hacia la zona
+    if (this.debeRotar(ctx) && !(primero?.tipo === "ir" && primero.motivo === "zona") && !this.deCamino(ctx, primero)) return "hay que rotar";
+    // al volver de una pelea o de curarse, los que piensan rápido rehacen (el botín del caído, la zona, otra ruta)
+    if (this.trasPelea) { this.trasPelea = false; if (s.decisiones >= 30 || !this.plan.length) return "tras la pelea"; }
+    if (!this.plan.length) return ctx.tiempo < this.tQuieto && !t.fuera(this.c.p.pos.x, this.c.p.pos.z) ? null : hace > 3 ? "plan terminado" : null;
+    // un paso ha dejado de valer: los buenos rehacen enseguida; los malos siguen con lo que les queda
+    if (quitados && s.decisiones >= 45 && hace > 1) return "paso perdido";
+    // algo que ve y le cambia la partida (un arma que le falta muy cerca): lo ve antes quien mejor decide
+    if (hace > 2.5 - s.decisiones / 60 && this.az.prob(0.15 + s.decisiones / 200)) {
+      const p = this.c.p.pos, sinArma = this.c.armaUsable("fusil") < 0 && this.c.armaUsable("escopeta") < 0;
+      for (const o of ctx.botin.suelo) {
+        if (Math.abs(o.x - p.x) > 18 || Math.abs(o.z - p.z) > 18 || this.plan.some((q) => q.tipo === "objeto" && q.o === o)) continue;
+        const v = valorObjeto(this.c, o.obj);
+        if ((sinArma && v >= 9) || v >= 11) return "oportunidad";
+      }
+    }
+    return null;
+  }
+
+  /** El paso va de camino a la zona (cerca y sin alejarse de ella). */
+  private deCamino(ctx: ContextoBot, q: Tarea | undefined): boolean {
+    if (!q || (q.tipo !== "cofre" && q.tipo !== "objeto")) return false;
+    const t = ctx.tormenta, zona = t.estado === "final" ? t.actual : t.siguiente, p = this.c.p.pos;
+    const x = q.tipo === "cofre" ? q.c.x : q.o.x, z = q.tipo === "cofre" ? q.c.z : q.o.z;
+    return Math.hypot(x - p.x, z - p.z) < 10 && Math.hypot(x - zona.x, z - zona.z) < Math.hypot(p.x - zona.x, p.z - zona.z) + 2;
+  }
+
+  /**
+   * El plan: una ruta de botín (voraz: lo que más le sirve por metro desde donde vaya a estar, contando con lo que ya
+   * habrá cogido), farmear si va corto y le da tiempo, y su posición en la zona. Los mejores miran más opciones y
+   * planean más pasos; los peores se fijan en menos cosas.
+   */
+  private planificar(ctx: ContextoBot): Tarea[] {
+    const yo = this.c, p = yo.p.pos, t = ctx.tormenta, s = this.s;
+    const zona = t.estado === "final" ? t.actual : t.siguiente;
+    const plan: Tarea[] = [];
+    const libre = this.tiempoLibre(ctx);
+    const rotarYa = libre <= 0;
+    // lo que tendrá según vaya cogiendo
+    let fusil = yo.armaUsable("fusil") >= 0, escopeta = yo.armaUsable("escopeta") >= 0;
+    let huecos = yo.inv.casillas.filter((o) => !o).length;
+    let mats = yo.materiales;
+    const usados = new Set<number>();
+    const ve = 0.45 + s.decisiones / 180;   // parte de las opciones que tiene en cuenta
+    const maxPasos = rotarYa ? 1 : 2 + Math.round(s.decisiones / 30);
     const radio = (t.estado === "previa" || t.fase === 0 ? 70 : t.fase < 3 ? 50 : 28) + this.kSpot * 0.2;
-    const notaB = (v: number, x: number, y: number, z: number) => {
-      const d = Math.hypot(x - p.pos.x, z - p.pos.z) + Math.abs(y - p.pos.y) * 3;
-      // lejos de la zona, menos (le aparta del camino)
-      const fueraZona = t.estado !== "previa" && Math.hypot(x - zona.x, z - zona.z) > zona.r ? 0.6 : 1;
-      return d < radio * Math.min(1.6, 0.5 + v / 8) ? (v * fueraZona) / (d + 8) : 0;
-    };
-    if (vCofre > 0) for (const c of ctx.botin.cofres) {
-      if (c.abierto || this.ignorados.has(c.id) || disputado(c.x, c.z)) continue;
-      const n = notaB(vCofre, c.x, c.y, c.z);
-      if (n > nMejor) { nMejor = n; mejor = { tipo: "cofre", c, desde: ctx.tiempo }; }
+    let q = { x: p.x, y: p.y, z: p.z }, reloj = 0;
+    for (let k = 0; k < maxPasos; k++) {
+      const armado = fusil || escopeta;
+      const vCofre = !armado ? 16 : !(fusil && escopeta) ? 9 : huecos > 0 ? 4 : mats < 200 ? 2.5 : 0;
+      let mejor: Tarea | null = null, nMejor = 0, dMejor = 0, xm = 0, ym = 0, zm = 0;
+      const valorar = (v: number, x: number, y: number, z: number, id: number) => {
+        if (v <= 0.5 || usados.has(id)) return 0;
+        // las opciones que no ve (según lo bueno que sea) no cuentan; siempre igual para el mismo objeto en este plan
+        if (((id * 2654435761) >>> 0) / 4294967296 > ve + (this.c.id % 7) * 0.01 && Math.hypot(x - p.x, z - p.z) > 12) return 0;
+        const d = Math.hypot(x - q.x, z - q.z) + Math.abs(y - q.y) * 3;
+        if (d > radio * Math.min(1.6, 0.5 + v / 8)) return 0;
+        // tiempo: llegar y volver hacia la zona no puede pasarse de lo que le queda
+        if (reloj + d / 5.4 > libre + (rotarYa ? 6 : 0)) return 0;
+        // si hay que rotar, solo lo que no le aparta de la zona
+        const dz = Math.hypot(x - zona.x, z - zona.z), dq = Math.hypot(q.x - zona.x, q.z - zona.z);
+        if (rotarYa && (dz > dq + 2 || d > 12)) return 0;
+        const fuera = t.estado !== "previa" && dz > zona.r ? 0.6 : 1;
+        return (v * fuera) / (d + 8);
+      };
+      if (vCofre > 0) for (const c of ctx.botin.cofres) {
+        if (c.abierto || this.ignorados.has(c.id) || this.disputado(ctx, c.x, c.z)) continue;
+        const n = valorar(vCofre, c.x, c.y, c.z, c.id);
+        if (n > nMejor) { nMejor = n; mejor = { tipo: "cofre", c, desde: ctx.tiempo }; xm = c.x; ym = c.y; zm = c.z; }
+      }
+      for (const o of ctx.botin.suelo) {
+        if (this.ignorados.has(o.id) || this.disputado(ctx, o.x, o.z)) continue;
+        // valor contando con lo que ya habrá cogido
+        let v = valorObjeto(yo, o.obj);
+        if (o.obj.tipo === "arma" && ((o.obj.arma === "fusil" && fusil && yo.armaUsable("fusil") < 0) || (o.obj.arma === "escopeta" && escopeta && yo.armaUsable("escopeta") < 0))) v = 0;
+        if (o.obj.tipo === "cura" && huecos <= 0 && !yo.inv.cabe(o.obj)) v = 0;
+        const n = valorar(v, o.x, o.y, o.z, o.id);
+        if (n > nMejor) { nMejor = n; mejor = { tipo: "objeto", o, desde: ctx.tiempo }; xm = o.x; ym = o.y; zm = o.z; }
+      }
+      if (!mejor) break;
+      dMejor = Math.hypot(xm - q.x, zm - q.z);
+      plan.push(mejor);
+      usados.add(mejor.tipo === "cofre" ? mejor.c.id : mejor.tipo === "objeto" ? mejor.o.id : -1);
+      reloj += dMejor / 5.4 + 0.8;
+      q = { x: xm, y: ym, z: zm };
+      // lo que tendrá después
+      if (mejor.tipo === "cofre") { if (!fusil) fusil = true; else if (!escopeta) escopeta = true; huecos--; mats += 30; }
+      else if (mejor.tipo === "objeto") {
+        const ob = mejor.o.obj;
+        if (ob.tipo === "arma") { if (ob.arma === "fusil") fusil = true; else escopeta = true; }
+        if (ob.tipo === "arma" || ob.tipo === "cura") huecos--;
+        if (ob.tipo === "material") mats += ob.cantidad;
+      }
     }
-    for (const o of ctx.botin.suelo) {
-      if (this.ignorados.has(o.id) || disputado(o.x, o.z)) continue;
-      const v = valorObjeto(yo, o.obj);
-      if (v <= 0.5) continue;
-      const n = notaB(v, o.x, o.y, o.z);
-      if (n > nMejor) { nMejor = n; mejor = { tipo: "objeto", o, desde: ctx.tiempo }; }
-    }
-    if (sigueValiendo && (!mejor || nMejor < this.notaTarea * 1.6)) { this.estado = "loteando"; return tt; }
-    if (mejor) { this.estado = "loteando"; this.notaTarea = nMejor; return mejor; }
-    if (tt?.tipo === "farmear" && ctx.col.cols[tt.k].y1 > -1e5 && yo.materiales < 300) return tt;
-    // farmear si va corto de materiales
-    if (yo.materiales < 150 + this.reserva * 2 && (t.estado === "previa" || t.fase < 3)) {
-      const r = 35, cols = ctx.col.consultar(p.pos.x - r, p.pos.z - r, p.pos.x + r, p.pos.z + r);
+    // farmear si va corto de materiales y le da tiempo (en la primera mitad)
+    if (!rotarYa && mats < 150 + this.reserva * 2 && (t.estado === "previa" || t.fase < 3) && reloj + 12 < libre) {
+      const r = 35, cols = ctx.col.consultar(q.x - r, q.z - r, q.x + r, q.z + r);
       let k = -1, dk = Infinity;
       for (const i of cols) {
         if (!ctx.naturales.has(i) || this.ignorados.has(-i - 1)) continue;
         const c = ctx.col.cols[i];
-        if (c.y1 < -1e5 || Math.abs(c.y0 - p.pos.y) > 3) continue;
-        const d = Math.hypot(c.cx - p.pos.x, c.cz - p.pos.z);
+        if (c.y1 < -1e5 || Math.abs(c.y0 - q.y) > 3) continue;
+        const d = Math.hypot(c.cx - q.x, c.cz - q.z);
         if (d < dk) { dk = d; k = i; }
       }
-      if (k >= 0) { const c = ctx.col.cols[k]; this.estado = "farmeando"; return { tipo: "farmear", k, x: c.cx, y: c.y0, z: c.cz, desde: ctx.tiempo }; }
+      if (k >= 0) { const c = ctx.col.cols[k]; plan.push({ tipo: "farmear", k, x: c.cx, y: c.y0, z: c.cz, desde: ctx.tiempo }); }
     }
-    // ir a por lo que ha oído (si va armado) o pasear hacia dentro de la zona
-    if (tt?.tipo === "ir" && tt.motivo === "pasear" && Math.hypot(tt.x - p.pos.x, tt.z - p.pos.z) > 4) return tt;
-    // ya en su sitio: se queda (más cuanto más importa el torneo y menos agresivo es)
-    if (ctx.tiempo < this.tQuieto && !t.fuera(p.pos.x, p.pos.z)) { this.estado = "en posición"; return null; }
-    // buscar sitio: cuanto más importa la posición y mejor rota, más puntos mira y se queda con el más alto y céntrico
+    // su sitio en la zona (si ya hay zona y no está ya en el que eligió)
+    const suPunto = yo.puntoRotacion;
+    const yaEsta = suPunto?.fase === t.fase && !plan.length && Math.hypot(suPunto.x - p.x, suPunto.z - p.z) < 8 && !t.fuera(p.x, p.z);
+    if (t.estado !== "previa" && !yaEsta) {
+      const dest = this.elegirPosicion(ctx, q, rotarYa || this.tiempoLibre(ctx, q) < reloj + 10);
+      if (dest) plan.push(dest);
+    }
+    return plan;
+  }
+
+  /**
+   * Su sitio en la zona: en su lado (por donde llega), no en el mismo punto que todos y lejos de los rivales que conoce;
+   * cuanto más importa la posición y mejor rota, más puntos mira y se queda con el más alto y céntrico. En dúo, al lado
+   * del punto del compañero. motivo zona = rotación (con prisa); pasear = colocarse.
+   */
+  private elegirPosicion(ctx: ContextoBot, desde: { x: number; z: number }, rotar: boolean): Tarea | null {
+    const t = ctx.tormenta, yo = this.c, comp = yo.companero;
+    const zona = t.estado === "final" ? t.actual : t.siguiente;
+    const motivo = rotar ? "zona" as const : "pasear" as const;
+    const suyo = comp?.enJuego && comp.puntoRotacion?.fase === t.fase ? comp.puntoRotacion : null;
+    if (suyo) {
+      const x = suyo.x + this.az.rango(-4, 4), z = suyo.z + this.az.rango(-4, 4);
+      return { tipo: "ir", x, y: ctx.col.superficie(x, z, 300), z, motivo, desde: ctx.tiempo };
+    }
     const imp = ctx.torneo.importancia;
-    // en su lado de la zona (por donde llega), no en el mismo punto que todos, y lejos de los rivales que conoce
     const zr = zona.r * 0.7, n = 2 + Math.round(imp * 4 + this.s.rotacion / 30);
-    const lado = Math.atan2(p.pos.z - zona.z, p.pos.x - zona.x);
+    const lado = Math.atan2(desde.z - zona.z, desde.x - zona.x);
     const conocidos = [...this.mem.values()].filter((m) => ctx.tiempo - m.t < 5);
-    let mejorP = { x: p.pos.x, y: p.pos.y, z: p.pos.z }, nota = -Infinity;
+    let mejor: { x: number; y: number; z: number } | null = null, nota = -Infinity;
     for (let i = 0; i < n; i++) {
       const a = lado + this.az.rango(-1, 1), rr = zr * this.az.rango(0.3, 1);
       const x = zona.x + Math.cos(a) * rr, z = zona.z + Math.sin(a) * rr, y = ctx.col.superficie(x, z, 300);
       if (y < ctx.col.terreno.nivelAgua(x, z)) continue;
       const cerca = conocidos.reduce((m, q) => Math.min(m, Math.hypot(q.x - x, q.z - z)), 60);
       const v = Math.min(y, 30) * (0.2 + imp * 0.6) + cerca * (0.1 + imp * 0.2) - rr * 0.05 + this.az.rango(0, 4);
-      if (v > nota) { nota = v; mejorP = { x, y, z }; }
+      if (v > nota) { nota = v; mejor = { x, y, z }; }
     }
-    this.estado = "posicionándose";
-    return { tipo: "ir", ...mejorP, motivo: "pasear", desde: ctx.tiempo };
+    if (!mejor) return null;
+    yo.puntoRotacion = { x: mejor.x, z: mejor.z, fase: t.fase };
+    return { tipo: "ir", ...mejor, motivo, desde: ctx.tiempo };
+  }
+
+  /** Suelta la tarea en curso (hecha o imposible) y, si era el paso del plan en curso, pasa al siguiente. */
+  private soltarTarea() {
+    const t = this.tarea;
+    this.tarea = null;
+    if (t && this.plan[0] === t) this.plan.shift();
   }
 
   // ------------------------------------------------------------------ movimiento
@@ -862,21 +968,21 @@ export class CerebroBot {
       if (t.tipo === "cofre") this.ignorados.add(t.c.id);
       else if (t.tipo === "objeto") this.ignorados.add(t.o.id);
       else if (t.tipo === "farmear") this.ignorados.add(-t.k - 1);
-      this.tarea = null; return;
+      this.soltarTarea(); return;
     }
     if (t.tipo === "cofre") {
-      if (t.c.abierto) { this.tarea = null; return; }
-      if (Math.hypot(t.c.x - p.pos.x, (t.c.y - p.pos.y) * 2, t.c.z - p.pos.z) < BOTIN.radioCofre - 0.3) { a.abrir = t.c; this.tarea = null; this.tPensar = 0.4; return; }
-      this.irA(ctx, a, t.c.x, t.c.y, t.c.z, dt, true);
-      if (!this.alcanzable) { this.ignorados.add(t.c.id); this.tarea = null; this.tPensar = 0; }
+      if (t.c.abierto) { this.soltarTarea(); return; }
+      if (Math.hypot(t.c.x - p.pos.x, t.c.z - p.pos.z) < BOTIN.radioCofre - 0.4 && Math.abs(t.c.y - p.pos.y) < 1.6) { a.abrir = t.c; this.soltarTarea(); this.tPensar = 0.4; return; }
+      this.irA(ctx, a, t.c.x, t.c.y, t.c.z, dt, Math.hypot(t.c.x - p.pos.x, t.c.z - p.pos.z) > 5);
+      if (!this.alcanzable || this.seResiste(ctx, t.c.x, t.c.z)) { this.ignorados.add(t.c.id); this.soltarTarea(); this.tPensar = 0; }
     } else if (t.tipo === "objeto") {
-      if (!ctx.botin.suelo.includes(t.o)) { this.tarea = null; return; }
-      if (Math.hypot(t.o.x - p.pos.x, (t.o.y - p.pos.y) * 2, t.o.z - p.pos.z) < 1.6) { a.recoger = t.o; this.tarea = null; this.tPensar = 0.2; return; }
-      this.irA(ctx, a, t.o.x, t.o.y, t.o.z, dt, true);
-      if (!this.alcanzable) { this.ignorados.add(t.o.id); this.tarea = null; this.tPensar = 0; }
+      if (!ctx.botin.suelo.includes(t.o)) { this.soltarTarea(); return; }
+      if (Math.hypot(t.o.x - p.pos.x, t.o.z - p.pos.z) < 1.7 && Math.abs(t.o.y - p.pos.y) < 1.9) { a.recoger = t.o; this.soltarTarea(); this.tPensar = 0.2; return; }
+      this.irA(ctx, a, t.o.x, t.o.y, t.o.z, dt, Math.hypot(t.o.x - p.pos.x, t.o.z - p.pos.z) > 5);
+      if (!this.alcanzable || this.seResiste(ctx, t.o.x, t.o.z)) { this.ignorados.add(t.o.id); this.soltarTarea(); this.tPensar = 0; }
     } else if (t.tipo === "farmear") {
       const c = ctx.col.cols[t.k];
-      if (c.y1 < -1e5) { this.tarea = null; this.tPensar = 0; return; }
+      if (c.y1 < -1e5) { this.soltarTarea(); this.tPensar = 0; return; }
       const dh = Math.hypot(c.cx - p.pos.x, c.cz - p.pos.z) - Math.max(c.hx, 0.4);
       if (dh < 1.6) {
         const o = this.ojo();
@@ -885,9 +991,9 @@ export class CerebroBot {
         a.disparar = true;
       } else this.irA(ctx, a, c.cx, c.y0, c.cz, dt, true);
     } else if ((t.motivo === "reboot" || t.motivo === "tarjeta") && this.sinProgreso(ctx, Math.hypot(t.x - p.pos.x, t.y - p.pos.y, t.z - p.pos.z))) {
-      this.sinReboot = ctx.tiempo; this.tarea = null; this.tPensar = 0;   // no hay manera de llegar: lo intentará más tarde
+      this.sinReboot = ctx.tiempo; this.soltarTarea(); this.tPensar = 0;   // no hay manera de llegar: lo intentará más tarde
     } else if (t.motivo === "reboot") {
-      if (!this.c.tarjeta) { this.tarea = null; this.tPensar = 0; return; }
+      if (!this.c.tarjeta) { this.soltarTarea(); this.tPensar = 0; return; }
       const f = ctx.reboot.cercana(p.pos.x, p.pos.z);
       if (f && Reboot.distancia(f, p.pos.x, p.pos.z) < REBOOT.radio * 0.7) {
         a.usarVan = true;
@@ -895,21 +1001,29 @@ export class CerebroBot {
         this.estado = "reapareciendo al compañero";
       } else this.irA(ctx, a, t.x, t.y, t.z, dt, true);
     } else if (t.motivo === "tarjeta") {
-      if (this.c.tarjeta || !ctx.reboot.tarjetas.some((k) => k.de === this.c.companero)) { this.tarea = null; this.tPensar = 0; return; }
+      if (this.c.tarjeta || !ctx.reboot.tarjetas.some((k) => k.de === this.c.companero)) { this.soltarTarea(); this.tPensar = 0; return; }
       this.irA(ctx, a, t.x, t.y, t.z, dt, true);
     } else if (t.motivo === "companero") {
       const comp = this.c.companero;
-      if (!comp?.enJuego || Math.hypot(comp.p.pos.x - p.pos.x, comp.p.pos.z - p.pos.z) < 10) { this.tarea = null; this.tPensar = 0; return; }
+      if (!comp?.enJuego || Math.hypot(comp.p.pos.x - p.pos.x, comp.p.pos.z - p.pos.z) < 10) { this.soltarTarea(); this.tPensar = 0; return; }
       this.irA(ctx, a, comp.p.pos.x, comp.p.pos.y, comp.p.pos.z, dt, true);
     } else {
       if (Math.hypot(t.x - p.pos.x, t.z - p.pos.z) < 3.5) {
         if (t.motivo === "pasear" || t.motivo === "zona")
           this.tQuieto = ctx.tiempo + this.az.rango(4, 10) * (0.5 + ctx.torneo.importancia * 1.5) * (this.per.riesgo > 0.5 ? 0.5 : 1)
             * (orden(this.c, "prioridad") === "posicion" ? 1.5 : 1);
-        this.tarea = null; this.tPensar = 0; return;
+        this.soltarTarea(); this.tPensar = 0; return;
       }
       this.irA(ctx, a, t.x, t.y, t.z, dt, t.motivo !== "ruido");
     }
+  }
+
+  /** Lleva un rato al lado del botín sin poder cogerlo (está en otro piso, detrás de algo): lo da por imposible. */
+  private seResiste(ctx: ContextoBot, x: number, z: number): boolean {
+    const p = this.c.p.pos;
+    if (Math.hypot(x - p.x, z - p.z) > 4) { this.tCerca = -1; return false; }
+    if (this.tCerca < 0) this.tCerca = ctx.tiempo;
+    return ctx.tiempo - this.tCerca > 5;
   }
 
   /** Lleva 12 s sin acercarse 2 m a donde va. */
